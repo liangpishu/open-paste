@@ -126,6 +126,11 @@ func testDatabaseInsertSearchDeduplicateAndDelete() throws {
     let textBucket = try db.fetchClips(kinds: [.text, .code, .color])
     try assertEqual(textBucket.count, 1)
     try assertEqual(textBucket.first?.kind, .text)
+
+    // Promoting an older item moves it back to index 0
+    try db.promoteClipToTop(id: item2.id, timestamp: Date().addingTimeInterval(100))
+    let reordered = try db.fetchClips()
+    try assertEqual(reordered.first?.id, item2.id)
 }
 
 func testLargeTextBlobOffloadingAndCleanup() throws {

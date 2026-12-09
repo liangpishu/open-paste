@@ -290,6 +290,23 @@ public final class DatabaseManager: @unchecked Sendable {
         }
     }
 
+    /// Moves an existing clip to the top of the recents list (e.g. after pasting or copying it).
+    public func promoteClipToTop(id: Int64, timestamp: Date = Date()) throws {
+        try queue.sync {
+            let sql = "UPDATE clips SET updated_at = ? WHERE id = ?;"
+            var stmt: OpaquePointer?
+            guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK else {
+                throw DatabaseError.prepareFailed(currentErrorMessage())
+            }
+            defer { sqlite3_finalize(stmt) }
+            sqlite3_bind_double(stmt, 1, timestamp.timeIntervalSince1970)
+            sqlite3_bind_int64(stmt, 2, id)
+            guard sqlite3_step(stmt) == SQLITE_DONE else {
+                throw DatabaseError.executeFailed(currentErrorMessage())
+            }
+        }
+    }
+
     public func fetchClips(
         query: String = "",
         kinds: [ClipKind]? = nil,

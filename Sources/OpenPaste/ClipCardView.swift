@@ -17,6 +17,7 @@ struct ClipCardView: View {
 
     @Environment(\.colorScheme) private var colorScheme
     @State private var isHovering = false
+    @State private var lastTapDate: Date = .distantPast
 
     private var headerAccentHex: String { item.accentColorHex }
 
@@ -71,14 +72,23 @@ struct ClipCardView: View {
         .scaleEffect(isSelected ? 1.015 : (isHovering ? 1.006 : 1.0))
         .animation(.easeOut(duration: 0.14), value: isSelected)
         .animation(.easeOut(duration: 0.12), value: isHovering)
+        .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
         .onHover { hovering in
             isHovering = hovering
         }
-        .onTapGesture(count: 2) {
-            onPaste(false)
-        }
-        .onTapGesture(count: 1) {
-            onSelect()
+        .onTapGesture {
+            let now = Date()
+            let clickCount = NSApp.currentEvent?.clickCount ?? 1
+            let isDoubleClick = clickCount >= 2 || now.timeIntervalSince(lastTapDate) <= NSEvent.doubleClickInterval
+            if isDoubleClick {
+                lastTapDate = .distantPast
+                let plainOnly = NSEvent.modifierFlags.contains(.shift)
+                onSelect()
+                onPaste(plainOnly)
+            } else {
+                lastTapDate = now
+                onSelect()
+            }
         }
         .contextMenu {
             Button("粘贴") { onPaste(false) }
@@ -345,6 +355,7 @@ struct ClipCardView: View {
         return Group {
             if let attributed {
                 AttributedPreviewText(attributedString: attributed)
+                    .allowsHitTesting(false)
                     .padding(.horizontal, 11)
                     .padding(.vertical, 9)
             } else {
@@ -435,12 +446,19 @@ struct ClipCardView: View {
     }
 }
 
+/// Non-interactive label subclass that never swallows mouse clicks meant for the parent SwiftUI card.
+final class PassiveTextField: NSTextField {
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        nil
+    }
+}
+
 /// Lightweight AppKit label for rendering normalized NSAttributedString without SwiftUI AttributedString conversion overhead.
 struct AttributedPreviewText: NSViewRepresentable {
     let attributedString: NSAttributedString
 
     func makeNSView(context: Context) -> NSTextField {
-        let label = NSTextField(wrappingLabelWithString: "")
+        let label = PassiveTextField(wrappingLabelWithString: "")
         label.isEditable = false
         label.isSelectable = false
         label.drawsBackground = false

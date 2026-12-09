@@ -2,6 +2,13 @@ import AppKit
 import Carbon
 import SwiftUI
 
+/// Ensures clicks in a non-activating panel are delivered immediately without requiring an extra activation click.
+final class FirstMouseHostingView<Content: View>: NSHostingView<Content> {
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool {
+        true
+    }
+}
+
 /// Borderless, non-activating panel that slides up from the bottom of the active screen
 /// (including over full-screen Spaces) without stealing activation from the frontmost app.
 final class NonActivatingDrawerPanel: NSPanel {
@@ -84,7 +91,7 @@ final class DrawerWindowController {
                 appState: appState,
                 onDismiss: { [weak self] in self?.hide() }
             )
-            let hosting = NSHostingView(rootView: rootView)
+            let hosting = FirstMouseHostingView(rootView: rootView)
             hosting.frame = NSRect(origin: .zero, size: targetRect.size)
             hosting.autoresizingMask = [.width, .height]
             newPanel.contentView = hosting

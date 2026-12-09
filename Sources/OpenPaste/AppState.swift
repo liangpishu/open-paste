@@ -232,10 +232,12 @@ final class AppState: ObservableObject {
 
         switch outcome {
         case .pasted:
-            break
+            promoteToTopAndRefresh(item)
         case .copiedOnlyMissingPermission:
+            promoteToTopAndRefresh(item)
             showToast("已复制到剪贴板（授予辅助功能权限后可自动粘贴）")
         case .copiedOnlyAutoPasteDisabled:
+            promoteToTopAndRefresh(item)
             showToast("已复制到剪贴板")
         case .failedMissingFiles:
             showToast("原文件已被移动或删除，无法粘贴")
@@ -248,14 +250,21 @@ final class AppState: ObservableObject {
         let outcome = pasteEngine.writeToPasteboard(item: item, plainTextOnly: plainTextOnly)
         switch outcome {
         case .pasted:
+            promoteToTopAndRefresh(item)
             hidePanel()
         case .failedMissingFiles:
             showToast("原文件已被移动或删除")
         case .failedMissingPayload:
             showToast("内容文件缺失")
         default:
+            promoteToTopAndRefresh(item)
             hidePanel()
         }
+    }
+
+    private func promoteToTopAndRefresh(_ item: ClipItem) {
+        try? database.promoteClipToTop(id: item.id, timestamp: Date())
+        reloadClips(preserveSelection: false)
     }
 
     // MARK: - Delete & Pinboards
