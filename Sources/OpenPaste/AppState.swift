@@ -35,11 +35,15 @@ final class AppState: ObservableObject {
     weak var targetApp: NSRunningApplication?
     var onOpenSettings: (() -> Void)?
     var onShortcutChanged: (() -> Void)?
+    var onGlobalNotice: ((String) -> Void)?
 
     private var cancellables = Set<AnyCancellable>()
     private let pageSize = 60
     private var currentOffset = 0
     private var hasMorePages = false
+    private var isLoadingMore = false
+    private var fetchTask: Task<Void, Never>?
+    private var statsTask: Task<Void, Never>?
     private var toastDismissTask: Task<Void, Never>?
 
     init() throws {
@@ -75,6 +79,13 @@ final class AppState: ObservableObject {
         monitor.onThumbnailUpdated = { [weak self] _, _ in
             Task { @MainActor in
                 self?.reloadClips(preserveSelection: true)
+            }
+        }
+
+        monitor.onClipSkipped = { [weak self] reason in
+            Task { @MainActor in
+                self?.showToast(reason)
+                self?.onGlobalNotice?(reason)
             }
         }
 
@@ -125,49 +136,83 @@ final class AppState: ObservableObject {
         let effectiveQuery = query ?? searchQuery
         let effectiveTab = tab ?? selectedTab
         let previousSelected = selectedClipID
-        currentOffset = 0
-
         let (kindsFilter, pinboardID) = activeFilters(for: effectiveTab)
-        let fetched = (try? database.fetchClips(
-            query: effectiveQuery,
-            kinds: kindsFilter,
-            pinboardID: pinboardID,
-            limit: pageSize,
-            offset: 0
-        )) ?? []
+        let db = database
+        let limit = pageSize
 
-        clips = fetched
-        currentOffset = fetched.count
-        hasMorePages = fetched.count == pageSize
+        fetchTask?.cancel()
+        isLoadingMore = false
+        fetchTask = Task { [weak self] in
+            let fetched = await Task.detached(priority: .userInitiated) {
+                (try? db.fetchClips(
+                    query: effectiveQuery,
+                    kinds: kindsFilter,
+                    pinboardID: pinboardID,
+                    limit: limit,
+                    offset: 0
+                )) ?? []
+            }.value
 
-        if preserveSelection, let previousSelected, clips.contains(where: { $0.id == previousSelected }) {
-            selectedClipID = previousSelected
-        } else {
-            selectedClipID = clips.first?.id
+            guard !Task.isCancelled, let self else { return }
+            self.clips = fetched
+            self.currentOffset = fetched.count
+            self.hasMorePages = fetched.count == limit
+
+            if preserveSelection, let previousSelected, self.clips.contains(where: { $0.id == previousSelected }) {
+                self.selectedClipID = previousSelected
+            } else {
+                self.selectedClipID = self.clips.first?.id
+            }
         }
     }
 
     func loadMoreIfNeeded(currentItem: ClipItem) {
-        guard hasMorePages, let last = clips.last, last.id == currentItem.id else { return }
+        guard hasMorePages, !isLoadingMore, let last = clips.last, last.id == currentItem.id else { return }
+        isLoadingMore = true
         let (kindsFilter, pinboardID) = activeFilters(for: selectedTab)
-        let more = (try? database.fetchClips(
-            query: searchQuery,
-            kinds: kindsFilter,
-            pinboardID: pinboardID,
-            limit: pageSize,
-            offset: currentOffset
-        )) ?? []
-        if !more.isEmpty {
-            clips.append(contentsOf: more)
-            currentOffset += more.count
+        let effectiveQuery = searchQuery
+        let offset = currentOffset
+        let limit = pageSize
+        let db = database
+
+        Task { [weak self] in
+            let more = await Task.detached(priority: .userInitiated) {
+                (try? db.fetchClips(
+                    query: effectiveQuery,
+                    kinds: kindsFilter,
+                    pinboardID: pinboardID,
+                    limit: limit,
+                    offset: offset
+                )) ?? []
+            }.value
+
+            guard let self else { return }
+            self.isLoadingMore = false
+            // Ensure filter hasn't changed while loading next page
+            guard self.searchQuery == effectiveQuery, self.currentOffset == offset else { return }
+            if !more.isEmpty {
+                self.clips.append(contentsOf: more)
+                self.currentOffset += more.count
+            }
+            self.hasMorePages = more.count == limit
         }
-        hasMorePages = more.count == pageSize
     }
 
     func refreshStats() {
-        totalSavedCount = (try? database.totalClipCount()) ?? 0
-        diskUsageBytes = blobStorage.totalDiskUsageBytes()
         hasAccessibilityPermission = PasteEngine.hasAccessibilityPermission()
+        let db = database
+        let storage = blobStorage
+        statsTask?.cancel()
+        statsTask = Task { [weak self] in
+            let (count, bytes) = await Task.detached(priority: .utility) {
+                let c = (try? db.totalClipCount()) ?? 0
+                let b = storage.totalDiskUsageBytes()
+                return (c, b)
+            }.value
+            guard !Task.isCancelled, let self else { return }
+            self.totalSavedCount = count
+            self.diskUsageBytes = bytes
+        }
     }
 
     // MARK: - Selection
@@ -236,14 +281,22 @@ final class AppState: ObservableObject {
             promoteToTopAndRefresh(item)
         case .copiedOnlyMissingPermission:
             promoteToTopAndRefresh(item)
-            showToast("已复制到剪贴板（授予辅助功能权限后可自动粘贴）")
+            let msg = "已复制到剪贴板（授予辅助功能权限后可自动粘贴）"
+            showToast(msg)
+            onGlobalNotice?(msg)
         case .copiedOnlyAutoPasteDisabled:
             promoteToTopAndRefresh(item)
-            showToast("已复制到剪贴板")
+            let msg = "已复制到剪贴板"
+            showToast(msg)
+            onGlobalNotice?(msg)
         case .failedMissingFiles:
-            showToast("原文件已被移动或删除，无法粘贴")
+            let msg = "原文件已被移动或删除，无法粘贴"
+            showToast(msg)
+            onGlobalNotice?(msg)
         case .failedMissingPayload:
-            showToast("内容文件缺失，无法粘贴")
+            let msg = "内容文件缺失，无法粘贴"
+            showToast(msg)
+            onGlobalNotice?(msg)
         }
     }
 

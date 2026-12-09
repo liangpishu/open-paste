@@ -2,7 +2,7 @@ import AppKit
 import OpenPasteCore
 import SwiftUI
 
-struct ClipCardView: View {
+struct ClipCardView: View, Equatable {
     let item: ClipItem
     let index: Int
     let isSelected: Bool
@@ -15,9 +15,24 @@ struct ClipCardView: View {
     let onPreview: () -> Void
     let onAssignPinboard: (Int64?) -> Void
 
+    static func == (lhs: ClipCardView, rhs: ClipCardView) -> Bool {
+        lhs.item == rhs.item
+            && lhs.index == rhs.index
+            && lhs.isSelected == rhs.isSelected
+            && lhs.pinboards == rhs.pinboards
+    }
+
     @Environment(\.colorScheme) private var colorScheme
     @State private var isHovering = false
     @State private var lastTapDate: Date = .distantPast
+    @State private var asyncThumbnail: NSImage?
+    @State private var asyncRichText: NSAttributedString?
+    @State private var asyncFileIcon: NSImage?
+    @State private var asyncMissingFileCount: Int = 0
+
+    private var assetTaskID: String {
+        "\(item.id)-\(item.thumbnailBlob ?? "")-\(colorScheme == .dark ? "d" : "l")"
+    }
 
     private var headerAccentHex: String { item.accentColorHex }
 
@@ -62,19 +77,19 @@ struct ClipCardView: View {
                 )
         )
         .shadow(
-            color: isSelected
-                ? Color.accentColor.opacity(0.32)
-                : Color.black.opacity(colorScheme == .dark ? 0.35 : 0.12),
-            radius: isSelected ? 10 : 6,
+            color: Color.black.opacity(colorScheme == .dark ? 0.32 : 0.12),
+            radius: 7,
             x: 0,
-            y: isSelected ? 4 : 2
+            y: 3
         )
-        .scaleEffect(isSelected ? 1.015 : (isHovering ? 1.006 : 1.0))
-        .animation(.easeOut(duration: 0.14), value: isSelected)
-        .animation(.easeOut(duration: 0.12), value: isHovering)
+        .scaleEffect(isSelected ? 1.014 : 1.0)
+        .animation(.easeOut(duration: 0.13), value: isSelected)
         .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
         .onHover { hovering in
             isHovering = hovering
+        }
+        .task(id: assetTaskID) {
+            await loadCardAssetsIfNeeded()
         }
         .onTapGesture {
             let now = Date()
@@ -230,10 +245,12 @@ struct ClipCardView: View {
     }
 
     private var imageCardBody: some View {
-        ZStack {
+        let thumbPath = item.thumbnailBlob ?? item.imageBlob
+        let cachedImage = thumbPath.flatMap { blobStorage.cachedThumbnailIfLoaded(relativePath: $0) } ?? asyncThumbnail
+
+        return ZStack {
             Color(nsColor: .underPageBackgroundColor).opacity(0.35)
-            if let thumbPath = item.thumbnailBlob ?? item.imageBlob,
-               let nsImage = blobStorage.loadCachedThumbnail(relativePath: thumbPath) {
+            if let nsImage = cachedImage {
                 Image(nsImage: nsImage)
                     .resizable()
                     .aspectRatio(contentMode: .fit)
@@ -243,7 +260,7 @@ struct ClipCardView: View {
                     Image(systemName: "photo")
                         .font(.system(size: 28))
                         .foregroundStyle(.secondary)
-                    Text("图片预览不可用")
+                    Text("加载预览中…")
                         .font(.system(size: 11))
                         .foregroundStyle(.secondary)
                 }
@@ -255,24 +272,27 @@ struct ClipCardView: View {
 
     private var fileCardBody: some View {
         let first = item.fileEntries.first
-        let missingCount = item.fileEntries.filter { !$0.existsOnDisk }.count
+        let cachedThumb = item.thumbnailBlob.flatMap { blobStorage.cachedThumbnailIfLoaded(relativePath: $0) } ?? asyncThumbnail
 
         return VStack(spacing: 8) {
             Spacer(minLength: 2)
 
-            if let thumbPath = item.thumbnailBlob,
-               let nsImage = blobStorage.loadCachedThumbnail(relativePath: thumbPath) {
+            if let nsImage = cachedThumb {
                 Image(nsImage: nsImage)
                     .resizable()
                     .aspectRatio(contentMode: .fit)
                     .frame(maxHeight: 88)
                     .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
                     .shadow(color: .black.opacity(0.15), radius: 3, y: 1)
-            } else if let first {
-                let icon = NSWorkspace.shared.icon(forFile: first.path)
+            } else if let icon = asyncFileIcon {
                 Image(nsImage: icon)
                     .resizable()
                     .aspectRatio(contentMode: .fit)
+                    .frame(width: 56, height: 56)
+            } else {
+                Image(systemName: "doc.fill")
+                    .font(.system(size: 36))
+                    .foregroundStyle(.secondary)
                     .frame(width: 56, height: 56)
             }
 
@@ -295,9 +315,9 @@ struct ClipCardView: View {
                         .truncationMode(.middle)
                 }
 
-                if missingCount > 0 {
+                if asyncMissingFileCount > 0 {
                     Label(
-                        missingCount == item.fileEntries.count ? "原文件不存在" : "\(missingCount) 个文件已移动",
+                        asyncMissingFileCount == item.fileEntries.count ? "原文件不存在" : "\(asyncMissingFileCount) 个文件已移动",
                         systemImage: "exclamationmark.triangle.fill"
                     )
                     .font(.system(size: 10, weight: .medium))
@@ -343,17 +363,11 @@ struct ClipCardView: View {
     }
 
     private var richTextCardBody: some View {
-        let rtfData = item.rtfBlob.flatMap { blobStorage.loadData(relativePath: $0) }
-        let htmlData = item.htmlBlob.flatMap { blobStorage.loadData(relativePath: $0) }
-        let attributed = RichTextNormalizer.previewAttributedString(
-            rtfData: rtfData,
-            htmlData: htmlData,
-            cacheKey: "clip-\(item.id)",
-            isDarkMode: colorScheme == .dark
-        )
+        let isDark = colorScheme == .dark
+        let cached = RichTextNormalizer.cachedPreview(cacheKey: "clip-\(item.id)", isDarkMode: isDark) ?? asyncRichText
 
         return Group {
-            if let attributed {
+            if let attributed = cached {
                 AttributedPreviewText(attributedString: attributed)
                     .allowsHitTesting(false)
                     .padding(.horizontal, 11)
@@ -364,6 +378,85 @@ struct ClipCardView: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .clipped()
+    }
+
+    // MARK: - Asynchronous Card Asset Loader (Zero Main-Thread Disk I/O During Scroll)
+
+    private func loadCardAssetsIfNeeded() async {
+        let storage = blobStorage
+        let currentItem = item
+        let isDark = colorScheme == .dark
+
+        switch currentItem.kind {
+        case .image:
+            guard let thumbPath = currentItem.thumbnailBlob ?? currentItem.imageBlob else { return }
+            if let cached = storage.cachedThumbnailIfLoaded(relativePath: thumbPath) {
+                asyncThumbnail = cached
+                return
+            }
+            let decoded = await Task.detached(priority: .userInitiated) {
+                storage.loadCachedThumbnail(relativePath: thumbPath)
+            }.value
+            guard !Task.isCancelled else { return }
+            asyncThumbnail = decoded
+
+        case .file:
+            let entries = currentItem.fileEntries
+            let thumbPath = currentItem.thumbnailBlob
+            let (thumb, missing, icon) = await Task.detached(priority: .userInitiated) { () -> (NSImage?, Int, NSImage?) in
+                let loadedThumb = thumbPath.flatMap { storage.loadCachedThumbnail(relativePath: $0) }
+                let missingCount = entries.filter { !$0.existsOnDisk }.count
+                let fileIcon: NSImage? = loadedThumb == nil ? entries.first.map { NSWorkspace.shared.icon(forFile: $0.path) } : nil
+                return (loadedThumb, missingCount, fileIcon)
+            }.value
+            guard !Task.isCancelled else { return }
+            asyncThumbnail = thumb
+            asyncMissingFileCount = missing
+            asyncFileIcon = icon
+
+        case .richText:
+            let cacheKey = "clip-\(currentItem.id)"
+            if let cached = RichTextNormalizer.cachedPreview(cacheKey: cacheKey, isDarkMode: isDark) {
+                asyncRichText = cached
+                return
+            }
+            let rtfPath = currentItem.rtfBlob
+            let htmlPath = currentItem.htmlBlob
+
+            // Read disk blobs off main thread; RTF also parses & caches off main thread, HTML parses on MainActor (WebKit requirement)
+            let (rtfReady, htmlBytes) = await Task.detached(priority: .userInitiated) { () -> (Bool, Data?) in
+                if let rtfPath, let rtfData = storage.loadData(relativePath: rtfPath), !rtfData.isEmpty {
+                    let parsed = RichTextNormalizer.previewAttributedString(
+                        rtfData: rtfData,
+                        htmlData: nil,
+                        cacheKey: cacheKey,
+                        isDarkMode: isDark
+                    )
+                    return (parsed != nil, nil)
+                }
+                if let htmlPath, let htmlData = storage.loadData(relativePath: htmlPath), !htmlData.isEmpty {
+                    return (false, htmlData)
+                }
+                return (false, nil)
+            }.value
+
+            guard !Task.isCancelled else { return }
+            if rtfReady {
+                asyncRichText = RichTextNormalizer.cachedPreview(cacheKey: cacheKey, isDarkMode: isDark)
+            } else if let htmlBytes {
+                await Task.yield()
+                guard !Task.isCancelled else { return }
+                asyncRichText = RichTextNormalizer.previewAttributedString(
+                    rtfData: nil,
+                    htmlData: htmlBytes,
+                    cacheKey: cacheKey,
+                    isDarkMode: isDark
+                )
+            }
+
+        default:
+            break
+        }
     }
 
     private var codeCardBody: some View {

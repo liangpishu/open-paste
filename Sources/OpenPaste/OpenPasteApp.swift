@@ -7,6 +7,7 @@ import SwiftUI
 final class OpenPasteAppDelegate: NSObject, NSApplicationDelegate {
     private var appState: AppState!
     private var drawerController: DrawerWindowController!
+    private var noticeHUD = FloatingNoticeHUD()
     private var statusItem: NSStatusItem!
     private var settingsWindow: NSWindow?
 
@@ -39,6 +40,13 @@ final class OpenPasteAppDelegate: NSObject, NSApplicationDelegate {
         }
         appState.onShortcutChanged = { [weak self] in
             self?.updateStatusBarTooltipAndMenu()
+        }
+        appState.onGlobalNotice = { [weak self] message in
+            guard let self else { return }
+            // When the drawer is closed (or just closed after pasting), surface a non-intrusive floating HUD
+            if !self.drawerController.isShown {
+                self.noticeHUD.show(message: message)
+            }
         }
 
         // Start clipboard monitoring

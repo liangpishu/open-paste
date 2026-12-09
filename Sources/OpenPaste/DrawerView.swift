@@ -350,6 +350,7 @@ struct DrawerView: View {
                                         appState.assignPinboard(clip: item, pinboardID: boardID)
                                     }
                                 )
+                                .equatable()
                                 .id(item.id)
                                 .onAppear {
                                     appState.loadMoreIfNeeded(currentItem: item)

@@ -312,11 +312,15 @@ public struct ClipItem: Identifiable, Hashable, Sendable {
         }
     }
 
-    public static func formatBytes(_ bytes: Int64) -> String {
+    private static let byteFormatter: ByteCountFormatter = {
         let formatter = ByteCountFormatter()
         formatter.countStyle = .file
         formatter.allowedUnits = [.useBytes, .useKB, .useMB, .useGB]
-        return formatter.string(fromByteCount: bytes)
+        return formatter
+    }()
+
+    public static func formatBytes(_ bytes: Int64) -> String {
+        byteFormatter.string(fromByteCount: bytes)
     }
 
     public static func formatCharCount(_ count: Int) -> String {

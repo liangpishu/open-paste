@@ -39,6 +39,7 @@ final class DrawerWindowController {
     private var panel: NonActivatingDrawerPanel?
     private var globalClickMonitor: Any?
     private var localKeyMonitor: Any?
+    private var localScrollMonitor: Any?
     private var isVisible = false
     private let panelHeight: CGFloat = 348
 
@@ -171,6 +172,13 @@ final class DrawerWindowController {
             }
             return self.handleLocalKeyDown(event, appState: appState)
         }
+
+        localScrollMonitor = NSEvent.addLocalMonitorForEvents(matching: .scrollWheel) { [weak self] event in
+            guard let self, self.isVisible, let appState = self.appState else {
+                return event
+            }
+            return self.handleLocalScrollWheel(event, appState: appState)
+        }
     }
 
     private func removeMonitors() {
@@ -182,6 +190,70 @@ final class DrawerWindowController {
             NSEvent.removeMonitor(localKeyMonitor)
             self.localKeyMonitor = nil
         }
+        if let localScrollMonitor {
+            NSEvent.removeMonitor(localScrollMonitor)
+            self.localScrollMonitor = nil
+        }
+    }
+
+    /// Translates vertical mouse wheel (and vertical trackpad scroll) into smooth horizontal card scrolling,
+    /// while leaving native horizontal swipes and preview overlays untouched.
+    private func handleLocalScrollWheel(_ event: NSEvent, appState: AppState) -> NSEvent? {
+        guard let panel, event.window == panel else { return event }
+        guard appState.previewingItem == nil, !appState.isCreatingPinboard else { return event }
+
+        // Only redirect when pointer is inside the cards strip (below the 50pt top toolbar)
+        if event.locationInWindow.y > panel.frame.height - 50 {
+            return event
+        }
+
+        let dy = event.scrollingDeltaY
+        let dx = event.scrollingDeltaX
+        guard dy != 0, abs(dy) > abs(dx) else {
+            return event
+        }
+
+        guard let scrollView = findCardsScrollView(in: panel.contentView) else {
+            return event
+        }
+
+        let deltaX: CGFloat
+        if event.hasPreciseScrollingDeltas {
+            deltaX = -dy
+        } else {
+            // Discrete mouse wheel step: amplify into a crisp horizontal stride
+            let scaled = -dy * 3.5
+            if abs(scaled) < 44 {
+                deltaX = scaled >= 0 ? 44 : -44
+            } else {
+                deltaX = scaled
+            }
+        }
+
+        let clipView = scrollView.contentView
+        let docWidth = scrollView.documentView?.frame.width ?? 0
+        let visibleWidth = clipView.bounds.width
+        let maxX = max(0, docWidth - visibleWidth)
+        guard maxX > 0 else { return nil }
+
+        let currentOrigin = clipView.bounds.origin
+        let targetX = min(max(0, currentOrigin.x + deltaX), maxX)
+        clipView.scroll(to: NSPoint(x: targetX, y: currentOrigin.y))
+        scrollView.reflectScrolledClipView(clipView)
+        return nil
+    }
+
+    private func findCardsScrollView(in root: NSView?) -> NSScrollView? {
+        guard let root else { return nil }
+        var candidates: [NSScrollView] = []
+        var stack: [NSView] = [root]
+        while let view = stack.popLast() {
+            if let sv = view as? NSScrollView, sv.frame.height > 150, sv.documentView != nil {
+                candidates.append(sv)
+            }
+            stack.append(contentsOf: view.subviews)
+        }
+        return candidates.max(by: { ($0.documentView?.frame.width ?? 0) < ($1.documentView?.frame.width ?? 0) })
     }
 
     private func handleLocalKeyDown(_ event: NSEvent, appState: AppState) -> NSEvent? {

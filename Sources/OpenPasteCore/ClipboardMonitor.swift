@@ -17,6 +17,7 @@ public final class ClipboardMonitor: @unchecked Sendable {
 
     public var onClipCaptured: ((ClipItem) -> Void)?
     public var onThumbnailUpdated: ((Int64, String) -> Void)?
+    public var onClipSkipped: ((String) -> Void)?
 
     /// Standard pasteboard privacy & transient marker types (nspasteboard.org convention).
     private static let concealedTypes: Set<NSPasteboard.PasteboardType> = [
@@ -236,7 +237,13 @@ public final class ClipboardMonitor: @unchecked Sendable {
                 )
             }
         } catch {
-            // Keep monitor resilient on any unexpected pasteboard payload error
+            notifySkipped("剪贴板内容保存失败：\(error.localizedDescription)")
+        }
+    }
+
+    private func notifySkipped(_ reason: String) {
+        DispatchQueue.main.async { [weak self] in
+            self?.onClipSkipped?(reason)
         }
     }
 
@@ -315,6 +322,7 @@ public final class ClipboardMonitor: @unchecked Sendable {
         // Allow up to 200 MB raw uncompressed Retina TIFF before converting to compact PNG
         let rawInputLimit = ext == "tiff" ? max(settings.maxImageBytes * 4, 200 * 1024 * 1024) : settings.maxImageBytes
         guard imageData.count <= rawInputLimit else {
+            notifySkipped("图片体积过大（\(ClipItem.formatBytes(Int64(imageData.count)))），未收录到剪贴板历史")
             return
         }
 
@@ -328,6 +336,7 @@ public final class ClipboardMonitor: @unchecked Sendable {
         }
 
         guard payloadToStore.count <= settings.maxImageBytes else {
+            notifySkipped("图片超过 \(ClipItem.formatBytes(Int64(settings.maxImageBytes))) 上限，未收录到剪贴板历史")
             return
         }
 
@@ -393,6 +402,7 @@ public final class ClipboardMonitor: @unchecked Sendable {
 
         let textByteCount = plainText.utf8.count
         guard textByteCount <= settings.maxTextBytes else {
+            notifySkipped("文本过大（\(ClipItem.formatBytes(Int64(textByteCount)))，上限 \(ClipItem.formatBytes(Int64(settings.maxTextBytes)))），未收录到剪贴板历史")
             return
         }
 

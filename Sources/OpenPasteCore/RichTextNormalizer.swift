@@ -4,6 +4,12 @@ import Foundation
 public enum RichTextNormalizer {
     private static let cache = NSCache<NSString, NSAttributedString>()
 
+    /// Pure in-memory O(1) cache lookup with zero disk I/O — safe to call from SwiftUI `body`.
+    public static func cachedPreview(cacheKey: String, isDarkMode: Bool) -> NSAttributedString? {
+        let fullKey = "\(cacheKey)-\(isDarkMode ? "dark" : "light")" as NSString
+        return cache.object(forKey: fullKey)
+    }
+
     /// Produces a clean, readable NSAttributedString suitable for compact Paste-style cards.
     /// Preserves emphasis (bold/italic/underline/strikethrough/monospace) while clamping font sizes
     /// and fixing low-contrast foreground colors against the active dark/light appearance.

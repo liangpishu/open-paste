@@ -61,6 +61,11 @@ public final class BlobStorage: @unchecked Sendable {
         return item.previewText
     }
 
+    /// Pure in-memory O(1) cache lookup with zero disk I/O — safe to call from SwiftUI `body`.
+    public func cachedThumbnailIfLoaded(relativePath: String) -> NSImage? {
+        thumbnailCache.object(forKey: relativePath as NSString)
+    }
+
     public func loadCachedThumbnail(relativePath: String) -> NSImage? {
         let key = relativePath as NSString
         if let cached = thumbnailCache.object(forKey: key) {
