@@ -6,7 +6,17 @@
 
 ## 2026-12-09
 
-### Fix #4 — 重打包 Ad-hoc 签名导致辅助功能权限失效引导与自动检测
+### Feat & Fix #5 — 搜索框 `⌘A` 等编辑快捷键修复 + 定制 Holmes macOS 应用图标
+
+- **问题 1（搜索框无法 `⌘A` 全选）**：
+  - 根因：菜单栏 `LSUIElement` 应用默认无 `NSApp.mainMenu` 编辑菜单，且无焦点 `NSPanel` 处于非激活态时系统不会自动将 `⌘A/C/V/X/Z` 路由到文本框。
+  - 修复：`Sources/OpenPaste/DrawerPanel.swift` 在搜索框编辑态显式分发 `⌘A`（全选）、`⌘C`、`⌘X`、`⌘V`、`⌘Z`、`⇧⌘Z` 至当前 `NSTextView`；`Sources/OpenPaste/OpenPasteApp.swift` 新增隐藏标准 `Edit` 主菜单，使设置页与新建分组弹窗内的输入框同样支持全套编辑快捷键。
+- **问题 2（系统内无应用图标）**：
+  - 新增定制 **Holmes** 主题 macOS 图标（`assets/AppIcon-source.jpg` → `assets/AppIcon-1024.png` → 全分辨率 `assets/AppIcon.icns`），通过 `scripts/generate-icns.sh` 自动按 macOS HIG 圆角矩形与投影规范生成，并由 `scripts/build-app.sh` 写入 `Info.plist`（`CFBundleIconFile = AppIcon`）和 `Contents/Resources/AppIcon.icns`。
+
+---
+
+### Fix #4 — 重打包 Ad-hoc 签名导致辅助功能权限失效引导与自动检测 (`cc08fa7`)
 
 - **现象**：在系统设置「设备控制和数据访问 / 辅助功能」中 `OpenPaste` 开关显示已开启，但 `AXIsProcessTrusted()` 仍返回 `false`，导致双击/回车仅写入剪贴板并置顶，不触发自动 `⌘V`。
 - **根因**：`codesign --sign -`（Ad-hoc 签名）每次重新编译都会变更二进制 CDHash，macOS TCC 不会因仅开关 toggle 而更新旧的 CDHash 绑定。
@@ -79,4 +89,4 @@
 - [x] 设置页自定义快捷键录制器（已通过 `KeyboardShortcuts.Recorder` 实现）
 - [ ] 外接鼠标滚轮垂直滚动自动转为横向卡片滚动（可选体验增强）
 - [ ] 支持拖拽卡片内容直接拖放到其他应用窗口
-- [ ] 打包自定义应用图标（`AppIcon.icns`）
+- [x] 打包自定义应用图标（`AppIcon.icns`，含 Holmes 定制设计）

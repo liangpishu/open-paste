@@ -27,6 +27,11 @@ mkdir -p "$MACOS_DIR" "$RESOURCES_DIR"
 cp "$BIN_PATH" "$MACOS_DIR/$APP_NAME"
 chmod +x "$MACOS_DIR/$APP_NAME"
 
+# Copy app icon if present
+if [[ -f "$ROOT_DIR/assets/AppIcon.icns" ]]; then
+  cp "$ROOT_DIR/assets/AppIcon.icns" "$RESOURCES_DIR/AppIcon.icns"
+fi
+
 # Copy any SwiftPM resource bundles (e.g. KeyboardShortcuts localizations) into Contents/Resources
 for bundle in "$BIN_DIR"/*.bundle; do
   if [[ -d "$bundle" ]]; then
@@ -43,6 +48,8 @@ cat > "$CONTENTS_DIR/Info.plist" <<EOF
     <string>zh_CN</string>
     <key>CFBundleExecutable</key>
     <string>$APP_NAME</string>
+    <key>CFBundleIconFile</key>
+    <string>AppIcon</string>
     <key>CFBundleIdentifier</key>
     <string>$BUNDLE_ID</string>
     <key>CFBundleInfoDictionaryVersion</key>

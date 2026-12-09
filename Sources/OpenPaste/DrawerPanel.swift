@@ -249,10 +249,33 @@ final class DrawerWindowController {
         }
 
         // If user is actively editing the search bar, let standard text keys pass through,
-        // except Up/Down arrows which navigate cards or move focus out of search.
-        let isEditingTextField = (panel?.firstResponder is NSTextView)
+        // and explicitly route Cmd+A/C/X/V/Z because non-activating panels bypass NSApp.mainMenu.
+        if let textView = panel?.firstResponder as? NSTextView {
+            if flags == .command {
+                switch keyCode {
+                case kVK_ANSI_A:
+                    textView.selectAll(nil)
+                    return nil
+                case kVK_ANSI_C:
+                    textView.copy(nil)
+                    return nil
+                case kVK_ANSI_X:
+                    textView.cut(nil)
+                    return nil
+                case kVK_ANSI_V:
+                    textView.paste(nil)
+                    return nil
+                case kVK_ANSI_Z:
+                    textView.undoManager?.undo()
+                    return nil
+                default:
+                    break
+                }
+            } else if flags == [.command, .shift], keyCode == kVK_ANSI_Z {
+                textView.undoManager?.redo()
+                return nil
+            }
 
-        if isEditingTextField {
             if keyCode == kVK_DownArrow || keyCode == kVK_Tab {
                 appState.isSearchFocused = false
                 panel?.makeFirstResponder(nil)
