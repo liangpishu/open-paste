@@ -346,55 +346,67 @@ struct DrawerView: View {
             } else {
                 ScrollViewReader { proxy in
                     ScrollView(.horizontal, showsIndicators: false) {
-                        LazyHStack(spacing: 14) {
-                            ForEach(Array(appState.clips.enumerated()), id: \.element.id) { idx, item in
-                                ClipCardView(
-                                    item: item,
-                                    index: idx,
-                                    isSelected: appState.selectedClipID == item.id,
-                                    pinboards: appState.pinboards,
-                                    blobStorage: appState.blobStorage,
-                                    onSelect: {
-                                        onBlurSearch()
-                                        appState.selectedClipID = item.id
-                                    },
-                                    onPaste: { plainOnly in
-                                        appState.pasteItem(item, plainTextOnly: plainOnly, hidePanel: onDismissForPaste)
-                                    },
-                                    onCopyOnly: { plainOnly in
-                                        appState.copyOnly(item, plainTextOnly: plainOnly, hidePanel: onDismiss)
-                                    },
-                                    onDelete: {
-                                        appState.deleteClip(item)
-                                    },
-                                    onPreview: {
-                                        appState.selectedClipID = item.id
-                                        appState.previewingItem = item
-                                    },
-                                    onAssignPinboard: { boardID in
-                                        appState.assignPinboard(clip: item, pinboardID: boardID)
+                        HStack(spacing: 0) {
+                            // Dedicated 18pt leading anchor at x = 0 so scrollTo(..., anchor: .leading) preserves left breathing room
+                            Color.clear
+                                .frame(width: 18, height: 1)
+                                .id("cards-leading-anchor")
+
+                            LazyHStack(spacing: 14) {
+                                ForEach(Array(appState.clips.enumerated()), id: \.element.id) { idx, item in
+                                    ClipCardView(
+                                        item: item,
+                                        index: idx,
+                                        isSelected: appState.selectedClipID == item.id,
+                                        pinboards: appState.pinboards,
+                                        blobStorage: appState.blobStorage,
+                                        onSelect: {
+                                            onBlurSearch()
+                                            appState.selectedClipID = item.id
+                                        },
+                                        onPaste: { plainOnly in
+                                            appState.pasteItem(item, plainTextOnly: plainOnly, hidePanel: onDismissForPaste)
+                                        },
+                                        onCopyOnly: { plainOnly in
+                                            appState.copyOnly(item, plainTextOnly: plainOnly, hidePanel: onDismiss)
+                                        },
+                                        onDelete: {
+                                            appState.deleteClip(item)
+                                        },
+                                        onPreview: {
+                                            appState.selectedClipID = item.id
+                                            appState.previewingItem = item
+                                        },
+                                        onAssignPinboard: { boardID in
+                                            appState.assignPinboard(clip: item, pinboardID: boardID)
+                                        }
+                                    )
+                                    .equatable()
+                                    .id(item.id)
+                                    .onAppear {
+                                        appState.loadMoreIfNeeded(currentItem: item)
                                     }
-                                )
-                                .equatable()
-                                .id(item.id)
-                                .onAppear {
-                                    appState.loadMoreIfNeeded(currentItem: item)
                                 }
                             }
+
+                            Color.clear
+                                .frame(width: 18, height: 1)
                         }
-                        .padding(.horizontal, 18)
                         .padding(.vertical, 12)
                     }
                     .onChange(of: appState.selectedClipID) { _, newID in
                         guard let newID else { return }
                         withAnimation(.easeOut(duration: 0.16)) {
-                            proxy.scrollTo(newID, anchor: .center)
+                            if newID == appState.clips.first?.id {
+                                proxy.scrollTo("cards-leading-anchor", anchor: .leading)
+                            } else {
+                                proxy.scrollTo(newID, anchor: .center)
+                            }
                         }
                     }
                     .onChange(of: appState.scrollToFirstToken) { _, _ in
-                        guard let firstID = appState.clips.first?.id else { return }
                         withAnimation(.easeOut(duration: 0.18)) {
-                            proxy.scrollTo(firstID, anchor: .leading)
+                            proxy.scrollTo("cards-leading-anchor", anchor: .leading)
                         }
                     }
                 }
