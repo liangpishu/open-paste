@@ -6,7 +6,17 @@
 
 ## 2026-12-09
 
-### Refactor — 接入成熟生态库（`KeyboardShortcuts` + `Sauce` + `GRDB.swift`）
+### Fix #4 — 重打包 Ad-hoc 签名导致辅助功能权限失效引导与自动检测
+
+- **现象**：在系统设置「设备控制和数据访问 / 辅助功能」中 `OpenPaste` 开关显示已开启，但 `AXIsProcessTrusted()` 仍返回 `false`，导致双击/回车仅写入剪贴板并置顶，不触发自动 `⌘V`。
+- **根因**：`codesign --sign -`（Ad-hoc 签名）每次重新编译都会变更二进制 CDHash，macOS TCC 不会因仅开关 toggle 而更新旧的 CDHash 绑定。
+- **改进**：
+  - `scripts/build-app.sh`：优先使用本机持久化签名证书 `OpenPaste Dev`（或环境变量 `OPENPASTE_SIGN_IDENTITY`），存在时后续重编不再失效权限；无证书时回退 Ad-hoc 并输出清理提示。
+  - `Sources/OpenPaste/SettingsView.swift`：设置窗口打开期间每 1.5s 自动刷新辅助功能授权状态，并补充「先点 `−` 移除旧条目再重新添加」的明确提示。
+
+---
+
+### Refactor — 接入成熟生态库（`KeyboardShortcuts` + `Sauce` + `GRDB.swift`） (`66b3151`)
 
 - **背景**：采用「差异化体验自研 + 通用底层用成熟轮子」策略，替换手写 Carbon 快捷键、硬编码 `V` 键码和 746 行手写 C `sqlite3` 数据库层，降低长期维护成本并避免系统边界 bug。
 - **具体变更**：

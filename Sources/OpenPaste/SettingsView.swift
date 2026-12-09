@@ -27,10 +27,19 @@ struct SettingsView: View {
                     Label("隐私忽略", systemImage: "hand.raised")
                 }
         }
-        .frame(width: 500, height: 370)
+        .frame(width: 500, height: 390)
         .padding(14)
         .onAppear {
             appState.refreshStats()
+        }
+        .task {
+            // Auto-detect when the user grants Accessibility permission in System Settings
+            while !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: 1_500_000_000)
+                if !appState.hasAccessibilityPermission {
+                    appState.refreshStats()
+                }
+            }
         }
     }
 
@@ -64,7 +73,7 @@ struct SettingsView: View {
                 HStack {
                     Image(systemName: appState.hasAccessibilityPermission ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
                         .foregroundStyle(appState.hasAccessibilityPermission ? .green : .orange)
-                    Text(appState.hasAccessibilityPermission ? "已授权：回车自动粘贴已启用" : "未授权：仅写入剪贴板，需手动 ⌘V")
+                    Text(appState.hasAccessibilityPermission ? "已授权：双击 / 回车自动粘贴已启用" : "未授权：仅写入剪贴板，需手动 ⌘V")
                         .font(.system(size: 12.5))
                     Spacer()
                     if !appState.hasAccessibilityPermission {
@@ -76,6 +85,11 @@ struct SettingsView: View {
                     Button("刷新状态") {
                         appState.refreshStats()
                     }
+                }
+                if !appState.hasAccessibilityPermission {
+                    Text("提示：如果系统设置里开关已是蓝色但仍显示未授权（重新打包后签名哈希变化），请选中列表中的 OpenPaste 点左下角「−」移除后再重新添加。")
+                        .font(.system(size: 11))
+                        .foregroundStyle(.secondary)
                 }
             }
         }

@@ -69,8 +69,17 @@ cat > "$CONTENTS_DIR/Info.plist" <<EOF
 </plist>
 EOF
 
-echo "==> Ad-hoc code signing $APP_BUNDLE..."
-codesign --force --deep --sign - "$APP_BUNDLE"
+SIGN_IDENTITY="${OPENPASTE_SIGN_IDENTITY:-OpenPaste Dev}"
+if security find-identity -v -p codesigning 2>/dev/null | grep -Fq "\"$SIGN_IDENTITY\""; then
+  echo "==> Code signing $APP_BUNDLE with persistent identity \"$SIGN_IDENTITY\"..."
+  codesign --force --deep --sign "$SIGN_IDENTITY" "$APP_BUNDLE"
+else
+  echo "==> Ad-hoc code signing $APP_BUNDLE..."
+  codesign --force --deep --sign - "$APP_BUNDLE"
+  echo "    (Tip: ad-hoc rebuilds change CDHash; if Accessibility shows ON but doesn't paste,"
+  echo "     remove old OpenPaste with '-' in System Settings or run:"
+  echo "     tccutil reset Accessibility $BUNDLE_ID )"
+fi
 
 echo "==> Done! App bundle created at:"
 echo "    $APP_BUNDLE"
