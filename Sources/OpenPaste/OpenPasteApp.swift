@@ -36,16 +36,17 @@ final class OpenPasteAppDelegate: NSObject, NSApplicationDelegate {
         appState.onOpenSettings = { [weak self] in
             self?.openSettingsWindow()
         }
+        appState.onShortcutChanged = { [weak self] in
+            self?.updateStatusBarTooltipAndMenu()
+        }
 
         // Start clipboard monitoring
         appState.monitor.start()
 
-        // Register global hotkey (default ⇧⌘V) and observe updates
-        registerCurrentHotKey()
-        appState.settings.onHotKeyChanged = { [weak self] _ in
+        // Register global hotkey via KeyboardShortcuts (default ⇧⌘V)
+        appState.hotKeyManager.register { [weak self] in
             Task { @MainActor in
-                self?.registerCurrentHotKey()
-                self?.rebuildStatusMenu()
+                self?.drawerController.toggle()
             }
         }
 
@@ -57,22 +58,18 @@ final class OpenPasteAppDelegate: NSObject, NSApplicationDelegate {
         appState?.hotKeyManager.unregister()
     }
 
-    private func registerCurrentHotKey() {
-        appState.hotKeyManager.register(config: appState.settings.hotKey) { [weak self] in
-            Task { @MainActor in
-                self?.drawerController.toggle()
-            }
-        }
-    }
-
     private func setupStatusBarItem() {
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         if let button = statusItem.button {
             let image = NSImage(systemSymbolName: "doc.on.clipboard", accessibilityDescription: "OpenPaste")
             image?.isTemplate = true
             button.image = image
-            button.toolTip = "OpenPaste (\(appState.settings.hotKey.displayString))"
         }
+        updateStatusBarTooltipAndMenu()
+    }
+
+    private func updateStatusBarTooltipAndMenu() {
+        statusItem?.button?.toolTip = "OpenPaste (\(appState.hotKeyManager.currentDisplayString))"
         rebuildStatusMenu()
     }
 
@@ -80,7 +77,7 @@ final class OpenPasteAppDelegate: NSObject, NSApplicationDelegate {
         let menu = NSMenu()
 
         let openItem = NSMenuItem(
-            title: "打开剪贴板抽屉 (\(appState.settings.hotKey.displayString))",
+            title: "打开剪贴板抽屉 (\(appState.hotKeyManager.currentDisplayString))",
             action: #selector(toggleDrawerFromMenu),
             keyEquivalent: ""
         )

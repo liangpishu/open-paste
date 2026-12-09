@@ -1,7 +1,7 @@
 import AppKit
 import ApplicationServices
-import Carbon
 import Foundation
+import Sauce
 
 public enum PasteOutcome: Sendable {
     case pasted
@@ -150,7 +150,8 @@ public final class PasteEngine: @unchecked Sendable {
     private static func sendCommandV() {
         // Use privateState so physically held modifiers (like Shift from ⇧Enter) don't bleed into ⌘V
         guard let source = CGEventSource(stateID: .privateState) else { return }
-        let vKeyCode = CGKeyCode(kVK_ANSI_V)
+        // Resolve V keycode dynamically for the active macOS keyboard layout (QWERTY/Dvorak/Colemak/etc.)
+        let vKeyCode = Sauce.shared.keyCode(for: .v)
 
         guard let keyDown = CGEvent(keyboardEventSource: source, virtualKey: vKeyCode, keyDown: true),
               let keyUp = CGEvent(keyboardEventSource: source, virtualKey: vKeyCode, keyDown: false) else {

@@ -51,17 +51,18 @@ OpenPaste/
         └── main.swift               # 零依赖核心逻辑自测套件（兼容纯 CommandLineTools）
 ```
 
-### 零外部依赖原生框架方案
+### 依赖选型策略（核心体验自研 + 通用底层成熟库）
 
-| 能力 | 原生框架方案 | 优势 |
+| 能力 | 选型方案 | 优势 |
 | :--- | :--- | :--- |
-| 全局快捷键 | `Carbon.HIToolbox` (`RegisterEventHotKey`) | 无需输入监控权限，全局稳定拦截 `⇧⌘V` |
-| 持久化与搜索 | 系统自带 `SQLite3` + **FTS5 全文索引** | 毫秒级搜索上万条历史，零额外体积 |
-| 文件缩略图 | `QuickLookThumbnailing` | PDF、视频、图片、文档均可生成原生高清预览图 |
-| 开机自启 | `ServiceManagement` (`SMAppService.mainApp`) | macOS 原生官方 API |
-| 窗口与视觉 | `AppKit` (`NSPanel` / `NSVisualEffectView`) + `SwiftUI` | 完美支持全屏空间悬浮、不抢焦点、原生毛玻璃 |
+| 全局快捷键与录制器 | `sindresorhus/KeyboardShortcuts` (`1.15.0`) | 自带 SwiftUI `Recorder` 控件、系统快捷键冲突拦截与键帽本地化，锁定 `1.15.0` 兼容纯 CommandLineTools 环境 |
+| 跨键盘布局粘贴映射 | `Clipy/Sauce` (`2.5.2`) | 动态解析当前键盘布局对应的 `V` 键码，避免 Dvorak/特殊布局模拟 `⌘V` 失效 |
+| 持久化与全文搜索 | `groue/GRDB.swift` (`7.12.1`) + SQLite FTS5 | `DatabasePool` WAL 并发读写、`Codable` 映射与 `DatabaseMigrator` 安全版本迁移 |
+| 文件缩略图 | 原生 `QuickLookThumbnailing` | PDF、视频、图片、文档均可生成原生高清预览图 |
+| 开机自启 | 原生 `ServiceManagement` (`SMAppService.mainApp`) | macOS 14+ 官方 API，十余行代码足够稳定 |
+| 窗口与视觉 | 原生 `AppKit` (`NSPanel` / `NSVisualEffectView`) + `SwiftUI` | 完美支持全屏空间悬浮、不抢焦点、原生毛玻璃 |
 
-> **收益**：离线秒级编译、无第三方库兼容风险、最终 `.app` 约 1.9 MB、常驻内存控制在 40~80 MB。
+> **收益**：在纯 CommandLineTools 环境下离线增量秒级编译，兼顾代码可维护性与轻量体积。
 
 ---
 

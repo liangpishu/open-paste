@@ -1,6 +1,6 @@
 # OpenPaste
 
-纯本地、零订阅、零第三方依赖的 macOS 原生 Swift 剪贴板历史工具，复刻 Paste 的底部横向毛玻璃卡片抽屉与极速工作流。
+纯本地、零订阅的 macOS 原生 Swift 剪贴板历史工具，复刻 Paste 的底部横向毛玻璃卡片抽屉与极速工作流（底层采用 `GRDB.swift` + `KeyboardShortcuts` + `Sauce` 成熟生态库）。
 
 ## 核心特性
 
@@ -34,6 +34,11 @@ open dist/OpenPaste.app
 ```
 
 > 首次使用「回车自动粘贴」时，请在 **系统设置 → 隐私与安全性 → 辅助功能** 中勾选 `OpenPaste`。未授权时将自动降级为「写回剪贴板，手动 ⌘V」。
+
+## 文档与问题追踪
+
+- 需求与架构设计文档：[docs/DESIGN_PLAN.md](./docs/DESIGN_PLAN.md)
+- 更新日志与问题修复追踪：[CHANGELOG.md](./CHANGELOG.md)
 
 ## 文档与问题追踪
 

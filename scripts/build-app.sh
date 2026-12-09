@@ -14,7 +14,8 @@ echo "==> Building $APP_NAME (release)..."
 cd "$ROOT_DIR"
 swift build -c release
 
-BIN_PATH="$(swift build -c release --show-bin-path)/$APP_NAME"
+BIN_DIR="$(swift build -c release --show-bin-path)"
+BIN_PATH="$BIN_DIR/$APP_NAME"
 if [[ ! -f "$BIN_PATH" ]]; then
   echo "Error: compiled binary not found at $BIN_PATH" >&2
   exit 1
@@ -25,6 +26,13 @@ rm -rf "$APP_BUNDLE"
 mkdir -p "$MACOS_DIR" "$RESOURCES_DIR"
 cp "$BIN_PATH" "$MACOS_DIR/$APP_NAME"
 chmod +x "$MACOS_DIR/$APP_NAME"
+
+# Copy any SwiftPM resource bundles (e.g. KeyboardShortcuts localizations) into Contents/Resources
+for bundle in "$BIN_DIR"/*.bundle; do
+  if [[ -d "$bundle" ]]; then
+    cp -R "$bundle" "$RESOURCES_DIR/"
+  fi
+done
 
 cat > "$CONTENTS_DIR/Info.plist" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>

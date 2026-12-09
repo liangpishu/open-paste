@@ -6,6 +6,18 @@
 
 ## 2026-12-09
 
+### Refactor — 接入成熟生态库（`KeyboardShortcuts` + `Sauce` + `GRDB.swift`）
+
+- **背景**：采用「差异化体验自研 + 通用底层用成熟轮子」策略，替换手写 Carbon 快捷键、硬编码 `V` 键码和 746 行手写 C `sqlite3` 数据库层，降低长期维护成本并避免系统边界 bug。
+- **具体变更**：
+  - `Package.swift`：接入 `sindresorhus/KeyboardShortcuts` (`1.15.0`，锁定以兼容纯 CommandLineTools 无 Xcode `#Preview` 宏插件环境)、`Clipy/Sauce` (`2.5.2`)、`groue/GRDB.swift` (`7.12.1`)。
+  - `Sources/OpenPasteCore/HotKeyManager.swift` & `Sources/OpenPaste/SettingsView.swift`：用 `KeyboardShortcuts` 替换手写 Carbon 事件注册与键码映射，设置页升级为点击即录制的原生 `KeyboardShortcuts.Recorder`（自带系统快捷键冲突提示 + 一键恢复默认 `⇧⌘V`）。
+  - `Sources/OpenPasteCore/PasteEngine.swift`：接入 `Sauce.shared.keyCode(for: .v)` 动态解析当前键盘布局/输入源对应的 `V` 键码，解决非 QWERTY 键盘模拟粘贴问题。
+  - `Sources/OpenPasteCore/DatabaseManager.swift`：用 `GRDB.swift`（`DatabasePool` + `DatabaseMigrator` + `Codable` `FetchableRecord`/`MutablePersistableRecord`）重写，代码从 746 行精简至 390 行，保持与既有 `openpaste.sqlite` 表结构与时间戳格式 100% 兼容。
+  - `scripts/build-app.sh`：自动拷贝 SwiftPM 依赖生成的 `*.bundle` 资源包（如 `KeyboardShortcuts` 本地化资源）到 `OpenPaste.app/Contents/Resources/`。
+
+---
+
 ### Fix #3 — 双击卡片无法粘贴 & 粘贴/复制靠后条目后未置顶 (`83645cd`)
 
 - **现象**：
@@ -54,7 +66,7 @@
 
 ## 待跟进 / 后续迭代清单
 
+- [x] 设置页自定义快捷键录制器（已通过 `KeyboardShortcuts.Recorder` 实现）
 - [ ] 外接鼠标滚轮垂直滚动自动转为横向卡片滚动（可选体验增强）
 - [ ] 支持拖拽卡片内容直接拖放到其他应用窗口
-- [ ] 设置页自定义快捷键录制器（除预设组合外支持任意按键录制）
 - [ ] 打包自定义应用图标（`AppIcon.icns`）

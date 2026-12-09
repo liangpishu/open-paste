@@ -34,6 +34,7 @@ final class AppState: ObservableObject {
 
     weak var targetApp: NSRunningApplication?
     var onOpenSettings: (() -> Void)?
+    var onShortcutChanged: (() -> Void)?
 
     private var cancellables = Set<AnyCancellable>()
     private let pageSize = 60

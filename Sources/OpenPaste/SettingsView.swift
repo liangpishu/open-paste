@@ -1,5 +1,5 @@
 import AppKit
-import Carbon
+import KeyboardShortcuts
 import OpenPasteCore
 import SwiftUI
 
@@ -9,14 +9,6 @@ struct SettingsView: View {
 
     @State private var newBundleID = ""
     @State private var showClearAllConfirm = false
-    @State private var isRecordingHotKey = false
-
-    private let hotKeyPresets: [(String, HotKeyConfig)] = [
-        ("⇧⌘V（推荐，同 Paste）", .defaultShiftCommandV),
-        ("⌥⌘V", HotKeyConfig(keyCode: UInt32(kVK_ANSI_V), modifiers: UInt32(cmdKey | optionKey))),
-        ("⌃⌘V", HotKeyConfig(keyCode: UInt32(kVK_ANSI_V), modifiers: UInt32(cmdKey | controlKey))),
-        ("⇧⌥V", HotKeyConfig(keyCode: UInt32(kVK_ANSI_V), modifiers: UInt32(shiftKey | optionKey)))
-    ]
 
     var body: some View {
         TabView {
@@ -45,21 +37,20 @@ struct SettingsView: View {
     private var generalTab: some View {
         Form {
             Section("唤起快捷键") {
-                HStack {
-                    Text("当前快捷键")
-                    Spacer()
-                    Text(settings.hotKey.displayString)
-                        .font(.system(size: 13, weight: .semibold, design: .rounded))
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 4)
-                        .background(Color.accentColor.opacity(0.14))
-                        .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                KeyboardShortcuts.Recorder("唤起剪贴板抽屉", name: .toggleDrawer) { _ in
+                    appState.onShortcutChanged?()
                 }
 
-                Picker("快速切换预设", selection: $settings.hotKey) {
-                    ForEach(hotKeyPresets, id: \.1.displayString) { label, config in
-                        Text(label).tag(config)
+                HStack {
+                    Text("点击右侧录制框可直接按下任意组合键")
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                    Button("恢复默认 (⇧⌘V)") {
+                        KeyboardShortcuts.reset(.toggleDrawer)
+                        appState.onShortcutChanged?()
                     }
+                    .controlSize(.small)
                 }
             }
 
