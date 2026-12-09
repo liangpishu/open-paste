@@ -294,59 +294,8 @@ public final class DatabaseManager: @unchecked Sendable {
         offset: Int = 0
     ) throws -> [ClipItem] {
         try dbPool.read { db in
-            let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
-            var whereClauses: [String] = []
-            var args: [DatabaseValueConvertible] = []
-
-            if let kinds, !kinds.isEmpty {
-                let placeholders = Array(repeating: "?", count: kinds.count).joined(separator: ", ")
-                whereClauses.append("c.kind IN (\(placeholders))")
-                for kind in kinds {
-                    args.append(kind.rawValue)
-                }
-            }
-
-            if let pinboardID {
-                whereClauses.append("c.pinboard_id = ?")
-                args.append(pinboardID)
-            }
-
-            if !trimmed.isEmpty {
-                let likePattern = "%\(escapeLike(trimmed))%"
-                if let ftsQuery = buildFTSQuery(from: trimmed) {
-                    whereClauses.append("""
-                    (
-                        c.id IN (SELECT rowid FROM clips_fts WHERE clips_fts MATCH ?)
-                        OR c.preview_text LIKE ? ESCAPE '\\'
-                        OR c.plain_text_inline LIKE ? ESCAPE '\\'
-                        OR c.source_app_name LIKE ? ESCAPE '\\'
-                        OR c.files_json LIKE ? ESCAPE '\\'
-                        OR c.link_host LIKE ? ESCAPE '\\'
-                        OR c.color_hex LIKE ? ESCAPE '\\'
-                    )
-                    """)
-                    args.append(ftsQuery)
-                    for _ in 0..<6 {
-                        args.append(likePattern)
-                    }
-                } else {
-                    whereClauses.append("""
-                    (
-                        c.preview_text LIKE ? ESCAPE '\\'
-                        OR c.plain_text_inline LIKE ? ESCAPE '\\'
-                        OR c.source_app_name LIKE ? ESCAPE '\\'
-                        OR c.files_json LIKE ? ESCAPE '\\'
-                        OR c.link_host LIKE ? ESCAPE '\\'
-                        OR c.color_hex LIKE ? ESCAPE '\\'
-                    )
-                    """)
-                    for _ in 0..<6 {
-                        args.append(likePattern)
-                    }
-                }
-            }
-
-            let whereSQL = whereClauses.isEmpty ? "" : "WHERE " + whereClauses.joined(separator: " AND ")
+            let (whereSQL, baseArgs) = buildWhereClause(query: query, kinds: kinds, pinboardID: pinboardID)
+            var args = baseArgs
             let sql = """
             SELECT c.*
             FROM clips c
@@ -360,6 +309,79 @@ public final class DatabaseManager: @unchecked Sendable {
             let records = try ClipRecord.fetchAll(db, sql: sql, arguments: StatementArguments(args))
             return records.map { $0.toModel() }
         }
+    }
+
+    public func countClips(
+        query: String = "",
+        kinds: [ClipKind]? = nil,
+        pinboardID: Int64? = nil
+    ) throws -> Int {
+        try dbPool.read { db in
+            let (whereSQL, args) = buildWhereClause(query: query, kinds: kinds, pinboardID: pinboardID)
+            let sql = "SELECT COUNT(*) FROM clips c \(whereSQL)"
+            return try Int.fetchOne(db, sql: sql, arguments: StatementArguments(args)) ?? 0
+        }
+    }
+
+    private func buildWhereClause(
+        query: String,
+        kinds: [ClipKind]?,
+        pinboardID: Int64?
+    ) -> (whereSQL: String, args: [DatabaseValueConvertible]) {
+        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        var whereClauses: [String] = []
+        var args: [DatabaseValueConvertible] = []
+
+        if let kinds, !kinds.isEmpty {
+            let placeholders = Array(repeating: "?", count: kinds.count).joined(separator: ", ")
+            whereClauses.append("c.kind IN (\(placeholders))")
+            for kind in kinds {
+                args.append(kind.rawValue)
+            }
+        }
+
+        if let pinboardID {
+            whereClauses.append("c.pinboard_id = ?")
+            args.append(pinboardID)
+        }
+
+        if !trimmed.isEmpty {
+            let likePattern = "%\(escapeLike(trimmed))%"
+            if let ftsQuery = buildFTSQuery(from: trimmed) {
+                whereClauses.append("""
+                (
+                    c.id IN (SELECT rowid FROM clips_fts WHERE clips_fts MATCH ?)
+                    OR c.preview_text LIKE ? ESCAPE '\\'
+                    OR c.plain_text_inline LIKE ? ESCAPE '\\'
+                    OR c.source_app_name LIKE ? ESCAPE '\\'
+                    OR c.files_json LIKE ? ESCAPE '\\'
+                    OR c.link_host LIKE ? ESCAPE '\\'
+                    OR c.color_hex LIKE ? ESCAPE '\\'
+                )
+                """)
+                args.append(ftsQuery)
+                for _ in 0..<6 {
+                    args.append(likePattern)
+                }
+            } else {
+                whereClauses.append("""
+                (
+                    c.preview_text LIKE ? ESCAPE '\\'
+                    OR c.plain_text_inline LIKE ? ESCAPE '\\'
+                    OR c.source_app_name LIKE ? ESCAPE '\\'
+                    OR c.files_json LIKE ? ESCAPE '\\'
+                    OR c.link_host LIKE ? ESCAPE '\\'
+                    OR c.color_hex LIKE ? ESCAPE '\\'
+                )
+                """)
+                for _ in 0..<6 {
+                    args.append(likePattern)
+                }
+            }
+        }
+
+        let whereSQL = whereClauses.isEmpty ? "" : "WHERE " + whereClauses.joined(separator: " AND ")
+        return (whereSQL, args)
     }
 
     public func deleteClip(id: Int64) throws -> [String] {

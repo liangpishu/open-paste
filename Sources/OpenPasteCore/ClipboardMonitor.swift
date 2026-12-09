@@ -97,8 +97,11 @@ public final class ClipboardMonitor: @unchecked Sendable {
             }
         }
 
+        // Resolve app accent color on the main thread (cached O(1) per bundleID) so AppKit is never called off-main
+        let appColorHex = AppColorExtractor.shared.accentColorHex(forBundleID: bundleID)
+
         // Snapshot raw pasteboard data quickly so the user can copy again without race conditions
-        let snapshot = captureSnapshot(bundleID: bundleID, appName: appName)
+        let snapshot = captureSnapshot(bundleID: bundleID, appName: appName, appColorHex: appColorHex)
         guard let snapshot else { return }
 
         processingQueue.async { [weak self] in
@@ -109,6 +112,7 @@ public final class ClipboardMonitor: @unchecked Sendable {
     private struct PasteboardSnapshot: Sendable {
         let bundleID: String?
         let appName: String?
+        let appColorHex: String?
         let fileURLs: [URL]
         let plainText: String?
         let rtfData: Data?
@@ -118,7 +122,7 @@ public final class ClipboardMonitor: @unchecked Sendable {
         let capturedAt: Date
     }
 
-    private func captureSnapshot(bundleID: String?, appName: String?) -> PasteboardSnapshot? {
+    private func captureSnapshot(bundleID: String?, appName: String?, appColorHex: String?) -> PasteboardSnapshot? {
         // 1. Files copied from Finder / apps (resolves file:///.file/id=... reference URLs cleanly)
         var fileURLs: [URL] = []
         if let urls = pasteboard.readObjects(
@@ -170,6 +174,7 @@ public final class ClipboardMonitor: @unchecked Sendable {
         return PasteboardSnapshot(
             bundleID: bundleID,
             appName: appName,
+            appColorHex: appColorHex,
             fileURLs: fileURLs,
             plainText: plainText,
             rtfData: rtfData,
@@ -181,7 +186,7 @@ public final class ClipboardMonitor: @unchecked Sendable {
     }
 
     private func processSnapshot(_ snapshot: PasteboardSnapshot) {
-        let appColorHex = AppColorExtractor.shared.accentColorHex(forBundleID: snapshot.bundleID)
+        let appColorHex = snapshot.appColorHex
         let maxHistory = settings.maxHistoryCount
 
         do {
@@ -411,10 +416,15 @@ public final class ClipboardMonitor: @unchecked Sendable {
 
         let classification = ContentClassifier.classifyText(plainText, hasRichPayload: hasRich)
 
-        // Hash combines plain text + rich presence so formatting changes vs pure text are deduplicated cleanly
-        let hashInput = classification.kind == .richText
-            ? "rich:\(plainText):\(snapshot.rtfData?.count ?? 0):\(snapshot.htmlData?.count ?? 0)"
-            : "text:\(plainText)"
+        // Hash combines plain text + actual SHA-256 of RTF/HTML content so style/color edits never collide
+        let hashInput: String
+        if classification.kind == .richText {
+            let rtfHash = snapshot.rtfData.map { ContentClassifier.sha256Hex($0) } ?? ""
+            let htmlHash = snapshot.htmlData.map { ContentClassifier.sha256Hex($0) } ?? ""
+            hashInput = "rich:\(plainText):\(rtfHash):\(htmlHash)"
+        } else {
+            hashInput = "text:\(plainText)"
+        }
         let hash = ContentClassifier.sha256Hex(hashInput)
 
         if let existing = try database.touchIfExists(

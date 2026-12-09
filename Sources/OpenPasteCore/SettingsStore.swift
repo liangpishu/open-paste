@@ -82,7 +82,11 @@ public final class SettingsStore: ObservableObject, @unchecked Sendable {
             self.ignoredBundleIDs = Self.defaultIgnoredBundleIDs
         }
 
-        self.launchAtLogin = defaults.bool(forKey: Keys.launchAtLogin)
+        if Bundle.main.bundleURL.pathExtension == "app" {
+            self.launchAtLogin = (SMAppService.mainApp.status == .enabled)
+        } else {
+            self.launchAtLogin = defaults.bool(forKey: Keys.launchAtLogin)
+        }
     }
 
     private func applyLaunchAtLogin(_ enabled: Bool) {

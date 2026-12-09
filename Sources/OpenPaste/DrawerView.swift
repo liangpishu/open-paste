@@ -260,6 +260,7 @@ struct DrawerView: View {
         let isActive = appState.selectedTab == tab
         return Button {
             appState.selectedTab = tab
+            onScrollToFirst()
         } label: {
             HStack(spacing: 5) {
                 if let dotHex, let ns = AppColorExtractor.nsColor(fromHex: dotHex) {
@@ -415,7 +416,7 @@ struct DrawerView: View {
             hintItem("⌘1–9", "速贴")
             hintItem("Esc", "关闭")
             Spacer()
-            Text("共 \(appState.clips.count) 项")
+            Text("共 \(appState.matchingTotalCount) 项")
                 .font(.system(size: 10.5))
                 .foregroundStyle(.tertiary)
         }

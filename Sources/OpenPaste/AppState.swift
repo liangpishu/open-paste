@@ -30,6 +30,7 @@ final class AppState: ObservableObject {
     @Published var scrollToFirstToken: Int = 0
     @Published var isMonitoringPaused: Bool = false
     @Published var hasAccessibilityPermission: Bool = PasteEngine.hasAccessibilityPermission()
+    @Published var matchingTotalCount: Int = 0
     @Published var totalSavedCount: Int = 0
     @Published var diskUsageBytes: Int64 = 0
 
@@ -41,6 +42,7 @@ final class AppState: ObservableObject {
     private var cancellables = Set<AnyCancellable>()
     private let pageSize = 60
     private var currentOffset = 0
+    private var queryGeneration = 0
     private var hasMorePages = false
     private var isLoadingMore = false
     private var fetchTask: Task<Void, Never>?
@@ -148,22 +150,31 @@ final class AppState: ObservableObject {
         let limit = pageSize
 
         fetchTask?.cancel()
+        queryGeneration &+= 1
+        let generation = queryGeneration
         isLoadingMore = false
         fetchTask = Task { [weak self] in
-            let fetched = await Task.detached(priority: .userInitiated) {
-                (try? db.fetchClips(
+            let (fetched, total) = await Task.detached(priority: .userInitiated) { () -> ([ClipItem], Int) in
+                let items = (try? db.fetchClips(
                     query: effectiveQuery,
                     kinds: kindsFilter,
                     pinboardID: pinboardID,
                     limit: limit,
                     offset: 0
                 )) ?? []
+                let count = (try? db.countClips(
+                    query: effectiveQuery,
+                    kinds: kindsFilter,
+                    pinboardID: pinboardID
+                )) ?? items.count
+                return (items, count)
             }.value
 
-            guard !Task.isCancelled, let self else { return }
+            guard !Task.isCancelled, let self, self.queryGeneration == generation else { return }
             self.clips = fetched
+            self.matchingTotalCount = total
             self.currentOffset = fetched.count
-            self.hasMorePages = fetched.count == limit
+            self.hasMorePages = fetched.count < total && fetched.count == limit
 
             if preserveSelection, let previousSelected, self.clips.contains(where: { $0.id == previousSelected }) {
                 self.selectedClipID = previousSelected
@@ -179,6 +190,7 @@ final class AppState: ObservableObject {
         let (kindsFilter, pinboardID) = activeFilters(for: selectedTab)
         let effectiveQuery = searchQuery
         let offset = currentOffset
+        let generation = queryGeneration
         let limit = pageSize
         let db = database
 
@@ -195,18 +207,28 @@ final class AppState: ObservableObject {
 
             guard let self else { return }
             self.isLoadingMore = false
-            // Ensure filter hasn't changed while loading next page
-            guard self.searchQuery == effectiveQuery, self.currentOffset == offset else { return }
+            // Verify query generation & offset so stale tab/search pagination never mixes into new results
+            guard self.queryGeneration == generation, self.currentOffset == offset else { return }
             if !more.isEmpty {
-                self.clips.append(contentsOf: more)
+                let existingIDs = Set(self.clips.map(\.id))
+                let uniqueMore = more.filter { !existingIDs.contains($0.id) }
+                self.clips.append(contentsOf: uniqueMore)
                 self.currentOffset += more.count
             }
-            self.hasMorePages = more.count == limit
+            self.hasMorePages = more.count == limit && self.clips.count < self.matchingTotalCount
+        }
+    }
+
+    /// Lightweight zero-I/O check suitable for periodic polling when Settings is visible.
+    func refreshAccessibilityPermission() {
+        let trusted = PasteEngine.hasAccessibilityPermission()
+        if hasAccessibilityPermission != trusted {
+            hasAccessibilityPermission = trusted
         }
     }
 
     func refreshStats() {
-        hasAccessibilityPermission = PasteEngine.hasAccessibilityPermission()
+        refreshAccessibilityPermission()
         let db = database
         let storage = blobStorage
         statsTask?.cancel()
@@ -341,6 +363,8 @@ final class AppState: ObservableObject {
             blobStorage.delete(relativePaths: blobs)
         }
         clips.remove(at: idx)
+        currentOffset = max(0, currentOffset - 1)
+        matchingTotalCount = max(0, matchingTotalCount - 1)
         if previewingItem?.id == item.id {
             previewingItem = nil
         }

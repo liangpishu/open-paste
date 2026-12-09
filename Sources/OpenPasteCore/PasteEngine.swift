@@ -46,31 +46,33 @@ public final class PasteEngine: @unchecked Sendable {
     }
 
     /// Writes the clip item's payload back to the system pasteboard without triggering re-capture.
+    /// Validates and loads the full payload BEFORE clearing the clipboard so a failure never wipes the user's current clipboard.
     @discardableResult
     public func writeToPasteboard(item: ClipItem, plainTextOnly: Bool) -> PasteOutcome {
-        monitor.markInternalWrite()
-        pasteboard.clearContents()
-
         switch item.kind {
         case .file:
             let existingURLs = item.fileEntries
                 .filter { $0.existsOnDisk }
                 .map { URL(fileURLWithPath: $0.path) as NSURL }
             guard !existingURLs.isEmpty else {
-                monitor.markInternalWrite()
                 return .failedMissingFiles
             }
+            monitor.markInternalWrite()
+            pasteboard.clearContents()
             pasteboard.writeObjects(existingURLs)
             monitor.markInternalWrite()
             return .pasted
 
         case .image:
             guard let imageBlob = item.imageBlob,
-                  let data = blobStorage.loadData(relativePath: imageBlob) else {
-                monitor.markInternalWrite()
+                  let data = blobStorage.loadData(relativePath: imageBlob),
+                  !data.isEmpty else {
                 return .failedMissingPayload
             }
-            if let image = NSImage(data: data) {
+            let image = NSImage(data: data)
+            monitor.markInternalWrite()
+            pasteboard.clearContents()
+            if let image {
                 pasteboard.writeObjects([image])
                 // Also attach raw PNG bytes so browsers/chat apps receive crisp lossless data
                 if imageBlob.hasSuffix(".png") {
@@ -84,15 +86,22 @@ public final class PasteEngine: @unchecked Sendable {
 
         case .richText:
             let fullPlain = blobStorage.loadFullPlainText(for: item)
+            let rtfData = plainTextOnly ? nil : item.rtfBlob.flatMap { blobStorage.loadData(relativePath: $0) }
+            let htmlData = plainTextOnly ? nil : item.htmlBlob.flatMap { blobStorage.loadData(relativePath: $0) }
+            guard !fullPlain.isEmpty || rtfData != nil || htmlData != nil else {
+                return .failedMissingPayload
+            }
+            monitor.markInternalWrite()
+            pasteboard.clearContents()
             if plainTextOnly {
                 pasteboard.setString(fullPlain, forType: .string)
             } else {
                 let pbItem = NSPasteboardItem()
                 pbItem.setString(fullPlain, forType: .string)
-                if let rtfBlob = item.rtfBlob, let rtfData = blobStorage.loadData(relativePath: rtfBlob) {
+                if let rtfData {
                     pbItem.setData(rtfData, forType: .rtf)
                 }
-                if let htmlBlob = item.htmlBlob, let htmlData = blobStorage.loadData(relativePath: htmlBlob) {
+                if let htmlData {
                     pbItem.setData(htmlData, forType: .html)
                 }
                 pasteboard.writeObjects([pbItem])
@@ -102,6 +111,11 @@ public final class PasteEngine: @unchecked Sendable {
 
         case .text, .code, .link, .color:
             let fullPlain = blobStorage.loadFullPlainText(for: item)
+            guard !fullPlain.isEmpty else {
+                return .failedMissingPayload
+            }
+            monitor.markInternalWrite()
+            pasteboard.clearContents()
             pasteboard.setString(fullPlain, forType: .string)
             monitor.markInternalWrite()
             return .pasted

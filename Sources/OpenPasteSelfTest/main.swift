@@ -131,6 +131,94 @@ func testDatabaseInsertSearchDeduplicateAndDelete() throws {
     try db.promoteClipToTop(id: item2.id, timestamp: Date().addingTimeInterval(100))
     let reordered = try db.fetchClips()
     try assertEqual(reordered.first?.id, item2.id)
+
+    // countClips matches filtered totals
+    try assertEqual(try db.countClips(), 2)
+    try assertEqual(try db.countClips(kinds: [.richText]), 1)
+    try assertEqual(try db.countClips(query: "中文搜索"), 1)
+}
+
+func testFailedPastePreservesExistingClipboard() throws {
+    let (tempDir, blobs, db) = try makeSandbox()
+    defer { try? FileManager.default.removeItem(at: tempDir) }
+
+    let settings = SettingsStore()
+    let hotKey = HotKeyManager()
+    let testPB = NSPasteboard.withUniqueName()
+    defer { testPB.releaseGlobally() }
+
+    testPB.clearContents()
+    testPB.setString("KEEP_ME_SAFE", forType: .string)
+
+    let monitor = ClipboardMonitor(database: db, blobStorage: blobs, settings: settings, pasteboard: testPB)
+    let engine = PasteEngine(blobStorage: blobs, monitor: monitor, hotKeyManager: hotKey, pasteboard: testPB)
+
+    let missingFileClip = ClipItem(
+        id: 999,
+        kind: .file,
+        contentHash: "missing",
+        previewText: "ghost.pdf",
+        plainTextInline: nil,
+        plainTextBlob: nil,
+        rtfBlob: nil,
+        htmlBlob: nil,
+        imageBlob: nil,
+        thumbnailBlob: nil,
+        fileEntries: [FileEntry(path: "/nonexistent/path/ghost.pdf", name: "ghost.pdf", fileSize: 100, uti: nil, isDirectory: false)],
+        characterCount: 9,
+        byteSize: 100,
+        imageWidth: nil,
+        imageHeight: nil,
+        colorHex: nil,
+        linkHost: nil,
+        sourceAppBundleID: nil,
+        sourceAppName: nil,
+        sourceAppColorHex: nil,
+        pinboardID: nil,
+        createdAt: Date(),
+        updatedAt: Date()
+    )
+
+    let outcome = engine.writeToPasteboard(item: missingFileClip, plainTextOnly: false)
+    try assertEqual(outcome, .failedMissingFiles)
+    try assertEqual(testPB.string(forType: .string), "KEEP_ME_SAFE", "Clipboard must not be wiped when paste fails")
+
+    let missingImageClip = ClipItem(
+        id: 1000,
+        kind: .image,
+        contentHash: "missing-img",
+        previewText: "img",
+        plainTextInline: nil,
+        plainTextBlob: nil,
+        rtfBlob: nil,
+        htmlBlob: nil,
+        imageBlob: "does-not-exist.png",
+        thumbnailBlob: nil,
+        fileEntries: [],
+        characterCount: 0,
+        byteSize: 0,
+        imageWidth: 100,
+        imageHeight: 100,
+        colorHex: nil,
+        linkHost: nil,
+        sourceAppBundleID: nil,
+        sourceAppName: nil,
+        sourceAppColorHex: nil,
+        pinboardID: nil,
+        createdAt: Date(),
+        updatedAt: Date()
+    )
+
+    let imgOutcome = engine.writeToPasteboard(item: missingImageClip, plainTextOnly: false)
+    try assertEqual(imgOutcome, .failedMissingPayload)
+    try assertEqual(testPB.string(forType: .string), "KEEP_ME_SAFE", "Clipboard must not be wiped when image blob is missing")
+}
+
+func testRichTextContentHashDiffersForSameLengthColors() throws {
+    let redHTML = Data("<span style=\"color:#FF0000\">Hello</span>".utf8)
+    let greenHTML = Data("<span style=\"color:#00FF00\">Hello</span>".utf8)
+    try assertEqual(redHTML.count, greenHTML.count)
+    try assertTrue(ContentClassifier.sha256Hex(redHTML) != ContentClassifier.sha256Hex(greenHTML))
 }
 
 func testLargeTextBlobOffloadingAndCleanup() throws {
@@ -238,7 +326,9 @@ let suite: [(String, () throws -> Void)] = [
     ("SQLite insert, FTS5 + CJK search, dedup, delete", testDatabaseInsertSearchDeduplicateAndDelete),
     ("Large text >32KB blob offloading & cleanup", testLargeTextBlobOffloadingAndCleanup),
     ("Pinboard protection from history pruning", testPinboardProtectsClipFromHistoryPruning),
-    ("RichTextNormalizer font clamp & dark mode contrast", testRichTextNormalizerClampsFontAndFixesDarkModeContrast)
+    ("RichTextNormalizer font clamp & dark mode contrast", testRichTextNormalizerClampsFontAndFixesDarkModeContrast),
+    ("Failed paste preserves existing clipboard", testFailedPastePreservesExistingClipboard),
+    ("Rich text content hash differs for same-length colors", testRichTextContentHashDiffersForSameLengthColors)
 ]
 
 var passed = 0

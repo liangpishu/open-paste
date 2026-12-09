@@ -33,11 +33,13 @@ struct SettingsView: View {
             appState.refreshStats()
         }
         .task {
-            // Auto-detect when the user grants Accessibility permission in System Settings
+            // Lightweight zero-I/O permission polling only while the Settings window is actually visible
             while !Task.isCancelled {
                 try? await Task.sleep(nanoseconds: 1_500_000_000)
-                if !appState.hasAccessibilityPermission {
-                    appState.refreshStats()
+                guard !appState.hasAccessibilityPermission else { continue }
+                let isSettingsVisible = NSApp.windows.contains { $0.title == "OpenPaste 偏好设置" && $0.isVisible }
+                if isSettingsVisible {
+                    appState.refreshAccessibilityPermission()
                 }
             }
         }

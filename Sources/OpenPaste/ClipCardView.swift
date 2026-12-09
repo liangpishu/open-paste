@@ -403,16 +403,18 @@ struct ClipCardView: View, Equatable {
         case .file:
             let entries = currentItem.fileEntries
             let thumbPath = currentItem.thumbnailBlob
-            let (thumb, missing, icon) = await Task.detached(priority: .userInitiated) { () -> (NSImage?, Int, NSImage?) in
+            // Only pure disk/filesystem work runs off the main thread; NSWorkspace.icon runs safely on MainActor
+            let (thumb, missing) = await Task.detached(priority: .userInitiated) { () -> (NSImage?, Int) in
                 let loadedThumb = thumbPath.flatMap { storage.loadCachedThumbnail(relativePath: $0) }
                 let missingCount = entries.filter { !$0.existsOnDisk }.count
-                let fileIcon: NSImage? = loadedThumb == nil ? entries.first.map { NSWorkspace.shared.icon(forFile: $0.path) } : nil
-                return (loadedThumb, missingCount, fileIcon)
+                return (loadedThumb, missingCount)
             }.value
             guard !Task.isCancelled else { return }
             asyncThumbnail = thumb
             asyncMissingFileCount = missing
-            asyncFileIcon = icon
+            if thumb == nil, let firstPath = entries.first?.path {
+                asyncFileIcon = NSWorkspace.shared.icon(forFile: firstPath)
+            }
 
         case .richText:
             let cacheKey = "clip-\(currentItem.id)"
@@ -423,36 +425,25 @@ struct ClipCardView: View, Equatable {
             let rtfPath = currentItem.rtfBlob
             let htmlPath = currentItem.htmlBlob
 
-            // Read disk blobs off main thread; RTF also parses & caches off main thread, HTML parses on MainActor (WebKit requirement)
-            let (rtfReady, htmlBytes) = await Task.detached(priority: .userInitiated) { () -> (Bool, Data?) in
-                if let rtfPath, let rtfData = storage.loadData(relativePath: rtfPath), !rtfData.isEmpty {
-                    let parsed = RichTextNormalizer.previewAttributedString(
-                        rtfData: rtfData,
-                        htmlData: nil,
-                        cacheKey: cacheKey,
-                        isDarkMode: isDark
-                    )
-                    return (parsed != nil, nil)
-                }
-                if let htmlPath, let htmlData = storage.loadData(relativePath: htmlPath), !htmlData.isEmpty {
-                    return (false, htmlData)
-                }
-                return (false, nil)
+            // Read blob bytes off main thread; parse & normalize with AppKit/NSFontManager safely on MainActor
+            let (rtfBytes, htmlBytes) = await Task.detached(priority: .userInitiated) { () -> (Data?, Data?) in
+                let rtf = rtfPath.flatMap { storage.loadData(relativePath: $0) }
+                let html = (rtf == nil || rtf?.isEmpty == true) ? htmlPath.flatMap { storage.loadData(relativePath: $0) } : nil
+                return (rtf, html)
             }.value
 
             guard !Task.isCancelled else { return }
-            if rtfReady {
-                asyncRichText = RichTextNormalizer.cachedPreview(cacheKey: cacheKey, isDarkMode: isDark)
-            } else if let htmlBytes {
-                await Task.yield()
-                guard !Task.isCancelled else { return }
-                asyncRichText = RichTextNormalizer.previewAttributedString(
-                    rtfData: nil,
-                    htmlData: htmlBytes,
-                    cacheKey: cacheKey,
-                    isDarkMode: isDark
-                )
+            guard (rtfBytes != nil && !(rtfBytes?.isEmpty ?? true)) || (htmlBytes != nil && !(htmlBytes?.isEmpty ?? true)) else {
+                return
             }
+            await Task.yield()
+            guard !Task.isCancelled else { return }
+            asyncRichText = RichTextNormalizer.previewAttributedString(
+                rtfData: rtfBytes,
+                htmlData: htmlBytes,
+                cacheKey: cacheKey,
+                isDarkMode: isDark
+            )
 
         default:
             break

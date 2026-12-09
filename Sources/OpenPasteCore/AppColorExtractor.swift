@@ -41,31 +41,32 @@ public final class AppColorExtractor: @unchecked Sendable {
         return hex
     }
 
-    /// Extracts a vivid, visually pleasing dominant color from an app icon,
+    /// Extracts a vivid, visually pleasing dominant color from an app icon using thread-safe CoreGraphics,
     /// ignoring transparent, near-white, and near-black pixels.
     public func extractDominantAccentHex(from image: NSImage) -> String? {
         let size = 24
-        guard let bitmap = NSBitmapImageRep(
-            bitmapDataPlanes: nil,
-            pixelsWide: size,
-            pixelsHigh: size,
-            bitsPerSample: 8,
-            samplesPerPixel: 4,
-            hasAlpha: true,
-            isPlanar: false,
-            colorSpaceName: .calibratedRGB,
+        var rect = CGRect(x: 0, y: 0, width: size, height: size)
+        guard let cgImage = image.cgImage(forProposedRect: &rect, context: nil, hints: nil) else {
+            return nil
+        }
+
+        var pixels = [UInt8](repeating: 0, count: size * size * 4)
+        let colorSpace = CGColorSpaceCreateDeviceRGB()
+        let bitmapInfo = CGImageAlphaInfo.premultipliedLast.rawValue | CGBitmapInfo.byteOrder32Big.rawValue
+        guard let context = CGContext(
+            data: &pixels,
+            width: size,
+            height: size,
+            bitsPerComponent: 8,
             bytesPerRow: size * 4,
-            bitsPerPixel: 32
+            space: colorSpace,
+            bitmapInfo: bitmapInfo
         ) else {
             return nil
         }
 
-        NSGraphicsContext.saveGraphicsState()
-        NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: bitmap)
-        image.draw(in: NSRect(x: 0, y: 0, width: size, height: size))
-        NSGraphicsContext.restoreGraphicsState()
-
-        guard let data = bitmap.bitmapData else { return nil }
+        context.interpolationQuality = .medium
+        context.draw(cgImage, in: CGRect(x: 0, y: 0, width: size, height: size))
 
         // Bucket by hue (12 buckets of 30 deg) weighted by saturation so vivid brand colors win
         struct Bucket {
@@ -83,12 +84,13 @@ public final class AppColorExtractor: @unchecked Sendable {
         for y in 0..<size {
             for x in 0..<size {
                 let offset = (y * size + x) * 4
-                let a = Double(data[offset + 3]) / 255.0
+                let a = Double(pixels[offset + 3]) / 255.0
                 if a < 0.45 { continue }
 
-                let r = Double(data[offset]) / 255.0
-                let g = Double(data[offset + 1]) / 255.0
-                let b = Double(data[offset + 2]) / 255.0
+                // Un-premultiply alpha for accurate color saturation
+                let r = min(1.0, (Double(pixels[offset]) / 255.0) / a)
+                let g = min(1.0, (Double(pixels[offset + 1]) / 255.0) / a)
+                let b = min(1.0, (Double(pixels[offset + 2]) / 255.0) / a)
 
                 let maxC = max(r, g, b)
                 let minC = min(r, g, b)

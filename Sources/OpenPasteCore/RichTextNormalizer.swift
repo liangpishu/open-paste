@@ -2,7 +2,12 @@ import AppKit
 import Foundation
 
 public enum RichTextNormalizer {
-    private static let cache = NSCache<NSString, NSAttributedString>()
+    private static let cache: NSCache<NSString, NSAttributedString> = {
+        let c = NSCache<NSString, NSAttributedString>()
+        c.countLimit = 200
+        c.totalCostLimit = 32 * 1024 * 1024
+        return c
+    }()
 
     /// Pure in-memory O(1) cache lookup with zero disk I/O — safe to call from SwiftUI `body`.
     public static func cachedPreview(cacheKey: String, isDarkMode: Bool) -> NSAttributedString? {
@@ -103,7 +108,8 @@ public enum RichTextNormalizer {
             result.addAttribute(.paragraphStyle, value: paragraph, range: range)
         }
 
-        cache.setObject(result, forKey: fullKey)
+        let estimatedCost = max(256, result.length * 16)
+        cache.setObject(result, forKey: fullKey, cost: estimatedCost)
         return result
     }
 

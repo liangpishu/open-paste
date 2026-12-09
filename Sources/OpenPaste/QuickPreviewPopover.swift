@@ -35,8 +35,10 @@ struct QuickPreviewOverlay: View {
                         .foregroundStyle(.secondary)
                     Spacer()
 
-                    Button("纯文本粘贴") { onPaste(true) }
-                        .controlSize(.small)
+                    if item.kind != .image && item.kind != .file {
+                        Button("纯文本粘贴") { onPaste(true) }
+                            .controlSize(.small)
+                    }
                     Button("粘贴") { onPaste(false) }
                         .buttonStyle(.borderedProminent)
                         .controlSize(.small)

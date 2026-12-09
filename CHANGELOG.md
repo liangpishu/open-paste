@@ -6,7 +6,27 @@
 
 ## 2026-12-09
 
-### Fix #10 — 修复已授权限后双击 / 回车依然不自动粘贴的焦点时序与 `CGEvent` 注入问题
+### Fix #11 — 全面代码审查与自检加固（10 项修复）
+
+- **剪贴板安全保护**（`PasteEngine.swift`）：先完整校验并加载目标文件/图片/富文本 payload，确认有效后再 `clearContents()` 写入；原文件丢失或附件缺失时绝不清空用户当前剪贴板。
+- **富文本内容去重精度**（`ClipboardMonitor.swift`）：将 `rtfData` / `htmlData` 的完整 SHA-256 纳入去重 hash，彻底消除同字数不同颜色/样式误去重。
+- **分页、防串数据与总数准确显示**（`DatabaseManager.swift`、`AppState.swift`、`DrawerView.swift`）：
+  - `deleteClip` 同步递减 `currentOffset` 与 `matchingTotalCount`，防止删除后下一页跳过条目；
+  - 引入单调递增 `queryGeneration` 查询代次，杜绝切换标签/搜索词时旧分页结果串入新列表；
+  - 新增 `DatabaseManager.countClips` 共用筛选子句，底部栏改为显示当前筛选条件下的准确总条数（突破 60 条分页上限显示）。
+- **AppKit 线程安全与缓存上限**（`AppColorExtractor.swift`、`ClipboardMonitor.swift`、`ClipCardView.swift`、`RichTextNormalizer.swift`）：
+  - `AppColorExtractor` 图标主色提取改在主线程缓存并升级为线程安全 `CGContext` 实现；
+  - `ClipCardView` 后台线程仅做纯磁盘读取与 `fileExists`，`NSWorkspace.icon` 与 `NSFontManager` 富文本规范化全部回到 `@MainActor` 执行；
+  - `RichTextNormalizer.cache` 增加 `countLimit = 200` 与 `totalCostLimit = 32 MB` 上限。
+- **自检补充修复**（`SettingsView.swift`、`SettingsStore.swift`、`OpenPasteApp.swift`、`QuickPreviewPopover.swift`、`DrawerView.swift`）：
+  - 拆分零磁盘 I/O 的 `refreshAccessibilityPermission()`，且仅在偏好设置窗口实际可见时轮询；重开设置窗口时主动刷新统计数据；
+  - `SettingsStore` 启动时与系统实际 `SMAppService.mainApp.status` 同步开机自启开关状态；
+  - `Space` 预览弹窗对图片/文件隐藏不适用的「纯文本粘贴」按钮；切换顶部标签时自动重置横向滚动条至左侧首条。
+- **回归测试**（`OpenPasteSelfTest/main.swift`）：扩展至 **7/7** 项核心断言（新增粘贴失败保护原剪贴板、同长度不同色 HTML 哈希区分、`countClips` 筛选计数测试）。
+
+---
+
+### Fix #10 — 修复已授权限后双击 / 回车依然不自动粘贴的焦点时序与 `CGEvent` 注入问题 (`b1a4c52`)
 
 - **现象**：已授予辅助功能权限，双击或回车后内容已写入剪贴板并置顶，但原应用输入框没有收到 `⌘V`。
 - **根因**：

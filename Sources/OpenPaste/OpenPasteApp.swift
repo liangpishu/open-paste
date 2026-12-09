@@ -167,6 +167,7 @@ final class OpenPasteAppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func openSettingsWindow() {
+        appState.refreshStats()
         if let settingsWindow {
             settingsWindow.makeKeyAndOrderFront(nil)
             NSApp.activate(ignoringOtherApps: true)
