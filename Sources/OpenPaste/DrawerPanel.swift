@@ -40,6 +40,8 @@ final class DrawerWindowController {
     private var globalClickMonitor: Any?
     private var localKeyMonitor: Any?
     private var localScrollMonitor: Any?
+    private var smoothScrollTimer: Timer?
+    private var targetScrollX: CGFloat?
     private var isVisible = false
     private let panelHeight: CGFloat = 348
 
@@ -90,7 +92,8 @@ final class DrawerWindowController {
             let newPanel = NonActivatingDrawerPanel(contentRect: startRect)
             let rootView = DrawerView(
                 appState: appState,
-                onDismiss: { [weak self] in self?.hide() }
+                onDismiss: { [weak self] in self?.hide() },
+                onScrollToFirst: { [weak self] in self?.scrollCardsToStart(animated: true) }
             )
             let hosting = FirstMouseHostingView(rootView: rootView)
             hosting.frame = NSRect(origin: .zero, size: targetRect.size)
@@ -100,6 +103,8 @@ final class DrawerWindowController {
         }
 
         guard let panel else { return }
+        // Always start at the newest (first) card when reopening the drawer
+        scrollCardsToStart(animated: false)
         panel.setFrame(startRect, display: false)
         panel.alphaValue = 0.0
         // orderFrontRegardless + makeKey keeps the frontmost app active while letting the panel receive keys
@@ -120,6 +125,7 @@ final class DrawerWindowController {
     func hide() {
         guard isVisible, let panel else { return }
         isVisible = false
+        stopSmoothScroll()
         removeMonitors()
         appState?.previewingItem = nil
 
@@ -196,8 +202,8 @@ final class DrawerWindowController {
         }
     }
 
-    /// Translates vertical mouse wheel (and vertical trackpad scroll) into smooth horizontal card scrolling,
-    /// while leaving native horizontal swipes and preview overlays untouched.
+    /// Translates vertical mouse wheel (with 120Hz smooth inertia) and vertical trackpad scroll
+    /// into fast, silky horizontal card scrolling while leaving native horizontal swipes untouched.
     private func handleLocalScrollWheel(_ event: NSEvent, appState: AppState) -> NSEvent? {
         guard let panel, event.window == panel else { return event }
         guard appState.previewingItem == nil, !appState.isCreatingPinboard else { return event }
@@ -210,24 +216,14 @@ final class DrawerWindowController {
         let dy = event.scrollingDeltaY
         let dx = event.scrollingDeltaX
         guard dy != 0, abs(dy) > abs(dx) else {
+            if dx != 0 {
+                stopSmoothScroll()
+            }
             return event
         }
 
         guard let scrollView = findCardsScrollView(in: panel.contentView) else {
             return event
-        }
-
-        let deltaX: CGFloat
-        if event.hasPreciseScrollingDeltas {
-            deltaX = -dy
-        } else {
-            // Discrete mouse wheel step: amplify into a crisp horizontal stride
-            let scaled = -dy * 3.5
-            if abs(scaled) < 44 {
-                deltaX = scaled >= 0 ? 44 : -44
-            } else {
-                deltaX = scaled
-            }
         }
 
         let clipView = scrollView.contentView
@@ -236,11 +232,79 @@ final class DrawerWindowController {
         let maxX = max(0, docWidth - visibleWidth)
         guard maxX > 0 else { return nil }
 
-        let currentOrigin = clipView.bounds.origin
-        let targetX = min(max(0, currentOrigin.x + deltaX), maxX)
-        clipView.scroll(to: NSPoint(x: targetX, y: currentOrigin.y))
-        scrollView.reflectScrolledClipView(clipView)
+        if event.hasPreciseScrollingDeltas {
+            // Trackpad vertical swipe: native momentum frames already arrive at 60/120Hz, boost slightly for brisk feel
+            stopSmoothScroll()
+            let currentOrigin = clipView.bounds.origin
+            let targetX = min(max(0, currentOrigin.x - dy * 1.45), maxX)
+            clipView.scroll(to: NSPoint(x: targetX, y: currentOrigin.y))
+            scrollView.reflectScrolledClipView(clipView)
+        } else {
+            // Discrete mouse wheel: accumulate targetX and ease smoothly at 120Hz for buttery inertia
+            let rawStep = -dy * 10.0
+            let stride: CGFloat = abs(rawStep) < 130 ? (rawStep >= 0 ? 130 : -130) : rawStep
+            let base = targetScrollX ?? clipView.bounds.origin.x
+            targetScrollX = min(max(0, base + stride), maxX)
+            startSmoothScrollIfNeeded()
+        }
         return nil
+    }
+
+    func scrollCardsToStart(animated: Bool) {
+        guard let panel, let scrollView = findCardsScrollView(in: panel.contentView) else { return }
+        if !animated {
+            stopSmoothScroll()
+            let clipView = scrollView.contentView
+            clipView.scroll(to: NSPoint(x: 0, y: clipView.bounds.origin.y))
+            scrollView.reflectScrolledClipView(clipView)
+            return
+        }
+        targetScrollX = 0
+        startSmoothScrollIfNeeded()
+    }
+
+    private func startSmoothScrollIfNeeded() {
+        guard smoothScrollTimer == nil else { return }
+        let timer = Timer(timeInterval: 1.0 / 120.0, repeats: true) { [weak self] _ in
+            Task { @MainActor in
+                self?.stepSmoothScroll()
+            }
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        smoothScrollTimer = timer
+    }
+
+    private func stepSmoothScroll() {
+        guard let panel,
+              let target = targetScrollX,
+              let scrollView = findCardsScrollView(in: panel.contentView) else {
+            stopSmoothScroll()
+            return
+        }
+
+        let clipView = scrollView.contentView
+        let docWidth = scrollView.documentView?.frame.width ?? 0
+        let maxX = max(0, docWidth - clipView.bounds.width)
+        let clampedTarget = min(max(0, target), maxX)
+        let currentOrigin = clipView.bounds.origin
+        let diff = clampedTarget - currentOrigin.x
+
+        if abs(diff) < 0.75 {
+            clipView.scroll(to: NSPoint(x: clampedTarget, y: currentOrigin.y))
+            scrollView.reflectScrolledClipView(clipView)
+            stopSmoothScroll()
+            return
+        }
+
+        let nextX = currentOrigin.x + diff * 0.24
+        clipView.scroll(to: NSPoint(x: nextX, y: currentOrigin.y))
+        scrollView.reflectScrolledClipView(clipView)
+    }
+
+    private func stopSmoothScroll() {
+        smoothScrollTimer?.invalidate()
+        smoothScrollTimer = nil
+        targetScrollX = nil
     }
 
     private func findCardsScrollView(in root: NSView?) -> NSScrollView? {
@@ -278,6 +342,15 @@ final class DrawerWindowController {
             }
             hide()
             return nil
+        }
+
+        // ⌘← or Home: jump smoothly back to the first (newest) clip
+        if (flags == .command && keyCode == kVK_LeftArrow) || (flags.isEmpty && keyCode == kVK_Home) {
+            if !(panel?.firstResponder is NSTextView) || keyCode == kVK_Home {
+                appState.jumpToFirst()
+                scrollCardsToStart(animated: true)
+                return nil
+            }
         }
 
         // ⌘F: focus search field

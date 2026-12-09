@@ -27,6 +27,7 @@ final class AppState: ObservableObject {
     @Published var previewingItem: ClipItem?
     @Published var isCreatingPinboard: Bool = false
     @Published var toastMessage: String?
+    @Published var scrollToFirstToken: Int = 0
     @Published var isMonitoringPaused: Bool = false
     @Published var hasAccessibilityPermission: Bool = PasteEngine.hasAccessibilityPermission()
     @Published var totalSavedCount: Int = 0
@@ -119,6 +120,12 @@ final class AppState: ObservableObject {
         }
         reloadPinboards()
         reloadClips(query: "", tab: selectedTab, preserveSelection: false)
+        scrollToFirstToken &+= 1
+    }
+
+    func jumpToFirst() {
+        selectedClipID = clips.first?.id
+        scrollToFirstToken &+= 1
     }
 
     func reloadPinboards() {

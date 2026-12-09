@@ -23,6 +23,7 @@ struct VisualEffectBlur: NSViewRepresentable {
 struct DrawerView: View {
     @ObservedObject var appState: AppState
     let onDismiss: () -> Void
+    let onScrollToFirst: () -> Void
 
     @FocusState private var searchFieldFocused: Bool
     @State private var newPinboardName = ""
@@ -216,6 +217,26 @@ struct DrawerView: View {
             }
 
             Button {
+                appState.jumpToFirst()
+                onScrollToFirst()
+            } label: {
+                HStack(spacing: 4) {
+                    Image(systemName: "arrow.left.to.line")
+                        .font(.system(size: 11, weight: .semibold))
+                    Text("第一条")
+                        .font(.system(size: 11.5, weight: .medium))
+                }
+                .foregroundStyle(.secondary)
+                .padding(.horizontal, 9)
+                .frame(height: 28)
+                .background(Color.primary.opacity(0.06))
+                .clipShape(Capsule())
+            }
+            .buttonStyle(.plain)
+            .disabled(appState.clips.isEmpty)
+            .help("回到最新第一条 (⌘← 或 Home)")
+
+            Button {
                 onDismiss()
                 appState.onOpenSettings?()
             } label: {
@@ -366,6 +387,12 @@ struct DrawerView: View {
                             proxy.scrollTo(newID, anchor: .center)
                         }
                     }
+                    .onChange(of: appState.scrollToFirstToken) { _, _ in
+                        guard let firstID = appState.clips.first?.id else { return }
+                        withAnimation(.easeOut(duration: 0.18)) {
+                            proxy.scrollTo(firstID, anchor: .leading)
+                        }
+                    }
                 }
             }
         }
@@ -377,6 +404,7 @@ struct DrawerView: View {
     private var bottomHintBar: some View {
         HStack(spacing: 14) {
             hintItem("← →", "切换")
+            hintItem("⌘←", "第一条")
             hintItem("↵", "粘贴")
             hintItem("⇧↵", "纯文本")
             hintItem("Space", "预览")
