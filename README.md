@@ -35,6 +35,7 @@ open dist/OpenPaste.app
 
 > 首次使用「回车自动粘贴」时，请在 **系统设置 → 隐私与安全性 → 辅助功能** 中勾选 `OpenPaste`。未授权时将自动降级为「写回剪贴板，手动 ⌘V」。
 
-## 更新与问题追踪
+## 文档与问题追踪
 
-所有已修复的问题、根因分析与后续待办均记录在 [CHANGELOG.md](./CHANGELOG.md)。
+- 需求与架构设计文档：[docs/DESIGN_PLAN.md](./docs/DESIGN_PLAN.md)
+- 更新日志与问题修复追踪：[CHANGELOG.md](./CHANGELOG.md)
