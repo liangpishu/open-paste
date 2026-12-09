@@ -88,6 +88,9 @@ else
   echo "     tccutil reset Accessibility $BUNDLE_ID )"
 fi
 
+echo "==> Refreshing LaunchServices icon registration..."
+/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f "$APP_BUNDLE" >/dev/null 2>&1 || true
+
 echo "==> Done! App bundle created at:"
 echo "    $APP_BUNDLE"
 echo ""
