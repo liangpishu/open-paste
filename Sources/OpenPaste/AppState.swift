@@ -28,6 +28,7 @@ final class AppState: ObservableObject {
     @Published var isCreatingPinboard: Bool = false
     @Published var toastMessage: String?
     @Published var scrollToFirstToken: Int = 0
+    @Published var isDrawerVisible: Bool = false
     @Published var isMonitoringPaused: Bool = false
     @Published var hasAccessibilityPermission: Bool = PasteEngine.hasAccessibilityPermission()
     @Published var matchingTotalCount: Int = 0
@@ -43,6 +44,8 @@ final class AppState: ObservableObject {
     private let pageSize = 60
     private var currentOffset = 0
     private var queryGeneration = 0
+    private var appliedSearchQuery: String = ""
+    private var appliedTab: DrawerTab = .all
     private var hasMorePages = false
     private var isLoadingMore = false
     private var fetchTask: Task<Void, Never>?
@@ -173,6 +176,8 @@ final class AppState: ObservableObject {
             guard !Task.isCancelled, let self, self.queryGeneration == generation else { return }
             self.clips = fetched
             self.matchingTotalCount = total
+            self.appliedSearchQuery = effectiveQuery
+            self.appliedTab = effectiveTab
             self.currentOffset = fetched.count
             self.hasMorePages = fetched.count < total && fetched.count == limit
 
@@ -285,12 +290,46 @@ final class AppState: ObservableObject {
 
     // MARK: - Paste & Copy
 
+    /// Ensures fast typing + immediate Enter/⌘1-9 never pastes a stale pre-debounce clip.
+    private func flushPendingFilterSynchronouslyIfNeeded() {
+        guard searchQuery != appliedSearchQuery || selectedTab != appliedTab else { return }
+        fetchTask?.cancel()
+        queryGeneration &+= 1
+        isLoadingMore = false
+
+        let effectiveQuery = searchQuery
+        let effectiveTab = selectedTab
+        let (kindsFilter, pinboardID) = activeFilters(for: effectiveTab)
+        let fetched = (try? database.fetchClips(
+            query: effectiveQuery,
+            kinds: kindsFilter,
+            pinboardID: pinboardID,
+            limit: pageSize,
+            offset: 0
+        )) ?? []
+        let total = (try? database.countClips(
+            query: effectiveQuery,
+            kinds: kindsFilter,
+            pinboardID: pinboardID
+        )) ?? fetched.count
+
+        clips = fetched
+        matchingTotalCount = total
+        appliedSearchQuery = effectiveQuery
+        appliedTab = effectiveTab
+        currentOffset = fetched.count
+        hasMorePages = fetched.count < total && fetched.count == pageSize
+        selectedClipID = fetched.first?.id
+    }
+
     func pasteSelectedClip(plainTextOnly: Bool, hidePanel: () -> Void) {
+        flushPendingFilterSynchronouslyIfNeeded()
         guard let item = selectedClip else { return }
         pasteItem(item, plainTextOnly: plainTextOnly, hidePanel: hidePanel)
     }
 
     func pasteItem(at index: Int, plainTextOnly: Bool, hidePanel: () -> Void) {
+        flushPendingFilterSynchronouslyIfNeeded()
         guard clips.indices.contains(index) else { return }
         pasteItem(clips[index], plainTextOnly: plainTextOnly, hidePanel: hidePanel)
     }

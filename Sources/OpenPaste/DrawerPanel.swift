@@ -119,6 +119,7 @@ final class DrawerWindowController {
             self.resignSearchFocus()
         }
         isVisible = true
+        appState.isDrawerVisible = true
 
         NSAnimationContext.runAnimationGroup { ctx in
             ctx.duration = 0.22
@@ -133,6 +134,7 @@ final class DrawerWindowController {
     func hide(immediately: Bool = false) {
         guard isVisible, let panel else { return }
         isVisible = false
+        appState?.isDrawerVisible = false
         stopSmoothScroll()
         removeMonitors()
         appState?.previewingItem = nil

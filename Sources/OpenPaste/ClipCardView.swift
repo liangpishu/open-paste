@@ -6,6 +6,7 @@ struct ClipCardView: View, Equatable {
     let item: ClipItem
     let index: Int
     let isSelected: Bool
+    let relativeNow: Date
     let pinboards: [Pinboard]
     let blobStorage: BlobStorage
     let onSelect: () -> Void
@@ -19,6 +20,7 @@ struct ClipCardView: View, Equatable {
         lhs.item == rhs.item
             && lhs.index == rhs.index
             && lhs.isSelected == rhs.isSelected
+            && Int(lhs.relativeNow.timeIntervalSince1970 / 30) == Int(rhs.relativeNow.timeIntervalSince1970 / 30)
             && lhs.pinboards == rhs.pinboards
     }
 
@@ -167,7 +169,7 @@ struct ClipCardView: View, Equatable {
                             .lineLimit(1)
                     }
                 }
-                Text(item.relativeDateText())
+                Text(item.relativeDateText(now: relativeNow))
                     .font(.system(size: 11))
                     .foregroundStyle(headerUsesDarkText ? Color.black.opacity(0.58) : Color.white.opacity(0.8))
                     .help(item.exactDateText)

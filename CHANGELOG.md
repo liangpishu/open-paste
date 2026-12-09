@@ -6,7 +6,16 @@
 
 ## 2026-12-09
 
-### Fix #12 — 修复首次打开与回首条时第 1 张卡片贴屏无左侧留白的问题
+### Fix #13 — 搜索防抖回车防贴错、清空历史二次确认、损坏图片保护与时间戳自动刷新
+
+- **消除搜索防抖期按回车贴错旧项**（`AppState.swift`）：记录已生效的 `appliedSearchQuery` / `appliedTab`；在 110ms 防抖未落定时按 `Enter` 或 `⌘1–9`，立即同步执行一次当前筛选查询再粘贴最新匹配项（无结果则安全跳过）。
+- **「清空未固定历史」补齐二次确认**（`SettingsView.swift`、`OpenPasteApp.swift`）：偏好设置新增 `confirmationDialog`，菜单栏新增原生 `NSAlert` 确认弹窗，避免误触丢失历史。
+- **损坏图片解码失败保护原剪贴板**（`PasteEngine.swift`、`OpenPasteSelfTest/main.swift`）：将 `NSImage(data:)` 解码校验提前到 `clearContents()` 之前，解码失败直接返回 `.failedMissingPayload` 且不破坏用户原剪贴板，并补充回归测试。
+- **抽屉常开时相对时间自动刷新**（`DrawerPanel.swift`、`DrawerView.swift`、`ClipCardView.swift`）：仅在抽屉实际打开期间每 30 秒刷新一次 `clockNow`，使「刚刚」能自动演进为「1 分钟前」等（抽屉关闭时零定时器空转）。
+
+---
+
+### Fix #12 — 修复首次打开与回首条时第 1 张卡片贴屏无左侧留白的问题 (`9eae3ad`)
 
 - **现象**：首次唤起抽屉或点击「第一条」时，第 1 张卡片紧贴屏幕左边缘，与手动滚回最左端时的 `18pt` 留白样式不一致。
 - **根因**：`proxy.scrollTo(firstID, anchor: .leading)` 直接将第 1 张卡片左边缘对齐到视口 `x = 0`，滚掉了外层 `.padding(.horizontal, 18)`。

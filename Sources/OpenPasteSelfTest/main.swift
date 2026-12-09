@@ -212,6 +212,37 @@ func testFailedPastePreservesExistingClipboard() throws {
     let imgOutcome = engine.writeToPasteboard(item: missingImageClip, plainTextOnly: false)
     try assertEqual(imgOutcome, .failedMissingPayload)
     try assertEqual(testPB.string(forType: .string), "KEEP_ME_SAFE", "Clipboard must not be wiped when image blob is missing")
+
+    // Corrupted image blob (non-decodable bytes) must also fail without wiping existing clipboard
+    let corruptBlob = try blobs.saveData(Data("not-a-valid-png-image".utf8), ext: "png")
+    let corruptImageClip = ClipItem(
+        id: 1001,
+        kind: .image,
+        contentHash: "corrupt-img",
+        previewText: "corrupt",
+        plainTextInline: nil,
+        plainTextBlob: nil,
+        rtfBlob: nil,
+        htmlBlob: nil,
+        imageBlob: corruptBlob,
+        thumbnailBlob: nil,
+        fileEntries: [],
+        characterCount: 0,
+        byteSize: 21,
+        imageWidth: 100,
+        imageHeight: 100,
+        colorHex: nil,
+        linkHost: nil,
+        sourceAppBundleID: nil,
+        sourceAppName: nil,
+        sourceAppColorHex: nil,
+        pinboardID: nil,
+        createdAt: Date(),
+        updatedAt: Date()
+    )
+    let corruptOutcome = engine.writeToPasteboard(item: corruptImageClip, plainTextOnly: false)
+    try assertEqual(corruptOutcome, .failedMissingPayload)
+    try assertEqual(testPB.string(forType: .string), "KEEP_ME_SAFE", "Clipboard must not be wiped when image fails to decode")
 }
 
 func testRichTextContentHashDiffersForSameLengthColors() throws {

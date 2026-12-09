@@ -66,19 +66,15 @@ public final class PasteEngine: @unchecked Sendable {
         case .image:
             guard let imageBlob = item.imageBlob,
                   let data = blobStorage.loadData(relativePath: imageBlob),
-                  !data.isEmpty else {
+                  !data.isEmpty,
+                  let image = NSImage(data: data) else {
                 return .failedMissingPayload
             }
-            let image = NSImage(data: data)
             monitor.markInternalWrite()
             pasteboard.clearContents()
-            if let image {
-                pasteboard.writeObjects([image])
-                // Also attach raw PNG bytes so browsers/chat apps receive crisp lossless data
-                if imageBlob.hasSuffix(".png") {
-                    pasteboard.setData(data, forType: .png)
-                }
-            } else {
+            pasteboard.writeObjects([image])
+            // Also attach raw PNG bytes so browsers/chat apps receive crisp lossless data
+            if imageBlob.hasSuffix(".png") {
                 pasteboard.setData(data, forType: .png)
             }
             monitor.markInternalWrite()

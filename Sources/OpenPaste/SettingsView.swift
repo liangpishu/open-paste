@@ -8,6 +8,7 @@ struct SettingsView: View {
     @ObservedObject var settings: SettingsStore
 
     @State private var newBundleID = ""
+    @State private var showClearUnpinnedConfirm = false
     @State private var showClearAllConfirm = false
 
     var body: some View {
@@ -127,7 +128,7 @@ struct SettingsView: View {
             Section("清理操作") {
                 HStack {
                     Button("清空未固定历史") {
-                        appState.clearHistory(keepPinned: true)
+                        showClearUnpinnedConfirm = true
                     }
                     Spacer()
                     Button("清空全部历史（含固定分组）", role: .destructive) {
@@ -137,6 +138,12 @@ struct SettingsView: View {
             }
         }
         .formStyle(.grouped)
+        .confirmationDialog("确定清空所有未固定历史记录吗？", isPresented: $showClearUnpinnedConfirm) {
+            Button("清空未固定历史", role: .destructive) {
+                appState.clearHistory(keepPinned: true)
+            }
+            Button("取消", role: .cancel) {}
+        }
         .confirmationDialog("确定清空全部历史记录吗？", isPresented: $showClearAllConfirm) {
             Button("全部清空", role: .destructive) {
                 appState.clearHistory(keepPinned: false)

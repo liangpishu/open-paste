@@ -159,7 +159,16 @@ final class OpenPasteAppDelegate: NSObject, NSApplicationDelegate {
     }
 
     @objc private func clearUnpinnedFromMenu() {
-        appState.clearHistory(keepPinned: true)
+        NSApp.activate(ignoringOtherApps: true)
+        let alert = NSAlert()
+        alert.messageText = "确定清空所有未固定历史记录吗？"
+        alert.informativeText = "固定在分组（Pinboards）中的内容将被保留，此操作无法撤销。"
+        alert.alertStyle = .warning
+        alert.addButton(withTitle: "清空未固定历史")
+        alert.addButton(withTitle: "取消")
+        if alert.runModal() == .alertFirstButtonReturn {
+            appState.clearHistory(keepPinned: true)
+        }
     }
 
     @objc private func quitApp() {

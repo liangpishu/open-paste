@@ -30,6 +30,7 @@ struct DrawerView: View {
     @FocusState private var searchFieldFocused: Bool
     @State private var newPinboardName = ""
     @State private var newPinboardColor = "#3B82F6"
+    @State private var clockNow = Date()
     @Environment(\.colorScheme) private var colorScheme
 
     private let pinboardColorPresets = [
@@ -94,6 +95,15 @@ struct DrawerView: View {
         .onChange(of: searchFieldFocused) { _, focused in
             if appState.isSearchFocused != focused {
                 appState.isSearchFocused = focused
+            }
+        }
+        .task(id: appState.isDrawerVisible) {
+            guard appState.isDrawerVisible else { return }
+            clockNow = Date()
+            while !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: 30_000_000_000)
+                guard !Task.isCancelled else { return }
+                clockNow = Date()
             }
         }
     }
@@ -358,6 +368,7 @@ struct DrawerView: View {
                                         item: item,
                                         index: idx,
                                         isSelected: appState.selectedClipID == item.id,
+                                        relativeNow: clockNow,
                                         pinboards: appState.pinboards,
                                         blobStorage: appState.blobStorage,
                                         onSelect: {
