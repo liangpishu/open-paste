@@ -81,15 +81,19 @@ final class AppState: ObservableObject {
             .dropFirst()
             .debounce(for: .milliseconds(110), scheduler: RunLoop.main)
             .removeDuplicates()
-            .sink { [weak self] _ in
-                self?.reloadClips(preserveSelection: false)
+            .sink { [weak self] newQuery in
+                guard let self else { return }
+                self.reloadClips(query: newQuery, tab: self.selectedTab, preserveSelection: false)
             }
             .store(in: &cancellables)
 
         $selectedTab
             .dropFirst()
-            .sink { [weak self] _ in
-                self?.reloadClips(preserveSelection: false)
+            .removeDuplicates()
+            .sink { [weak self] newTab in
+                guard let self else { return }
+                // @Published emits in willSet; pass newTab explicitly so we never query stale state
+                self.reloadClips(query: self.searchQuery, tab: newTab, preserveSelection: false)
             }
             .store(in: &cancellables)
     }
@@ -102,7 +106,7 @@ final class AppState: ObservableObject {
             searchQuery = ""
         }
         reloadPinboards()
-        reloadClips(preserveSelection: false)
+        reloadClips(query: "", tab: selectedTab, preserveSelection: false)
     }
 
     func reloadPinboards() {
@@ -112,14 +116,20 @@ final class AppState: ObservableObject {
         }
     }
 
-    func reloadClips(preserveSelection: Bool = false) {
+    func reloadClips(
+        query: String? = nil,
+        tab: DrawerTab? = nil,
+        preserveSelection: Bool = false
+    ) {
+        let effectiveQuery = query ?? searchQuery
+        let effectiveTab = tab ?? selectedTab
         let previousSelected = selectedClipID
         currentOffset = 0
 
-        let (kindFilter, pinboardID) = activeFilters()
+        let (kindsFilter, pinboardID) = activeFilters(for: effectiveTab)
         let fetched = (try? database.fetchClips(
-            query: searchQuery,
-            kindFilter: kindFilter,
+            query: effectiveQuery,
+            kinds: kindsFilter,
             pinboardID: pinboardID,
             limit: pageSize,
             offset: 0
@@ -138,10 +148,10 @@ final class AppState: ObservableObject {
 
     func loadMoreIfNeeded(currentItem: ClipItem) {
         guard hasMorePages, let last = clips.last, last.id == currentItem.id else { return }
-        let (kindFilter, pinboardID) = activeFilters()
+        let (kindsFilter, pinboardID) = activeFilters(for: selectedTab)
         let more = (try? database.fetchClips(
             query: searchQuery,
-            kindFilter: kindFilter,
+            kinds: kindsFilter,
             pinboardID: pinboardID,
             limit: pageSize,
             offset: currentOffset
@@ -320,12 +330,14 @@ final class AppState: ObservableObject {
         }
     }
 
-    private func activeFilters() -> (ClipKind?, Int64?) {
-        switch selectedTab {
+    private func activeFilters(for tab: DrawerTab) -> ([ClipKind]?, Int64?) {
+        switch tab {
         case .all:
             return (nil, nil)
+        case .kind(.text):
+            return ([.text, .code, .color], nil)
         case .kind(let kind):
-            return (kind, nil)
+            return ([kind], nil)
         case .pinboard(let id):
             return (nil, id)
         }

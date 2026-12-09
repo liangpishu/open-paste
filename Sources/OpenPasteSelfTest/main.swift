@@ -109,6 +109,23 @@ func testDatabaseInsertSearchDeduplicateAndDelete() throws {
     let remaining = try db.fetchClips()
     try assertEqual(remaining.count, 1)
     try assertEqual(remaining.first?.id, item2.id)
+
+    // Multi-kind filtering test
+    let richDraft = ClipDraft(
+        kind: .richText,
+        contentHash: ContentClassifier.sha256Hex("rich:styled"),
+        previewText: "styled",
+        searchableText: "styled",
+        plainTextInline: "styled"
+    )
+    _ = try db.insertClip(richDraft, maxHistoryCount: 100)
+    let onlyRich = try db.fetchClips(kinds: [.richText])
+    try assertEqual(onlyRich.count, 1)
+    try assertEqual(onlyRich.first?.kind, .richText)
+
+    let textBucket = try db.fetchClips(kinds: [.text, .code, .color])
+    try assertEqual(textBucket.count, 1)
+    try assertEqual(textBucket.first?.kind, .text)
 }
 
 func testLargeTextBlobOffloadingAndCleanup() throws {

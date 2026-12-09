@@ -292,7 +292,7 @@ public final class DatabaseManager: @unchecked Sendable {
 
     public func fetchClips(
         query: String = "",
-        kindFilter: ClipKind? = nil,
+        kinds: [ClipKind]? = nil,
         pinboardID: Int64? = nil,
         limit: Int = 80,
         offset: Int = 0
@@ -302,9 +302,12 @@ public final class DatabaseManager: @unchecked Sendable {
             var whereClauses: [String] = []
             var bindings: [SQLBindValue] = []
 
-            if let kindFilter {
-                whereClauses.append("c.kind = ?")
-                bindings.append(.text(kindFilter.rawValue))
+            if let kinds, !kinds.isEmpty {
+                let placeholders = Array(repeating: "?", count: kinds.count).joined(separator: ", ")
+                whereClauses.append("c.kind IN (\(placeholders))")
+                for kind in kinds {
+                    bindings.append(.text(kind.rawValue))
+                }
             }
             if let pinboardID {
                 whereClauses.append("c.pinboard_id = ?")
