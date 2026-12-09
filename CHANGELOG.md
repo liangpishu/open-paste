@@ -6,7 +6,19 @@
 
 ## 2026-12-09
 
-### Fix #9 — 修复按 `Space` 预览误触搜索框并跳回第一条的问题
+### Fix #10 — 修复已授权限后双击 / 回车依然不自动粘贴的焦点时序与 `CGEvent` 注入问题
+
+- **现象**：已授予辅助功能权限，双击或回车后内容已写入剪贴板并置顶，但原应用输入框没有收到 `⌘V`。
+- **根因**：
+  1. `DrawerWindowController.hide()` 带有 160ms 淡出动画，直到动画结束才调用 `panel.orderOut(nil)` 释放 Key Window；而 `PasteEngine` 在 50ms 就发出了 `⌘V`，事件全被正在关闭的抽屉面板吞掉。
+  2. `CGEvent` 此前使用 `.privateState` + `.cghidEventTap` 且缺少左 Command 硬件标志位（`0x000008`），在 Electron/VS Code 及新版 macOS 上兼容性不如 `.cgSessionEventTap`。
+- **修复**：
+  - `Sources/OpenPaste/DrawerPanel.swift` & `DrawerView.swift`：新增 `hide(immediately: true)`，执行粘贴时在 `0ms` 立刻 `panel.orderOut(nil)` 将键盘焦点归还原应用（取消/点外部关闭保留 160ms 平滑收起动画）。
+  - `Sources/OpenPasteCore/PasteEngine.swift`：采用 Maccy 同款成熟注入方案——`.combinedSessionState` + `maskCommand | 0x000008` + `.cgSessionEventTap`，并在 `orderOut` 后延时 `80ms` 发送 `⌘V`。
+
+---
+
+### Fix #9 — 修复按 `Space` 预览误触搜索框并跳回第一条的问题 (`461e6a6`)
 
 - **现象**：选中某张卡片后按 `Space` 不会打开预览，反而聚焦搜索框并跳回第 1 条记录。
 - **根因**：`panel.makeKey()` 后 AppKit 自动将 `firstResponder` 分配给了搜索框 `NSTextField`，且点击卡片时未释放该焦点，导致 `Space` 被当成普通字符输入搜索框（`" "`），触发 `reloadClips` 将选中项重置回第 1 条。

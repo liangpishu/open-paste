@@ -92,7 +92,8 @@ final class DrawerWindowController {
             let newPanel = NonActivatingDrawerPanel(contentRect: startRect)
             let rootView = DrawerView(
                 appState: appState,
-                onDismiss: { [weak self] in self?.hide() },
+                onDismiss: { [weak self] in self?.hide(immediately: false) },
+                onDismissForPaste: { [weak self] in self?.hide(immediately: true) },
                 onScrollToFirst: { [weak self] in self?.scrollCardsToStart(animated: true) },
                 onBlurSearch: { [weak self] in self?.resignSearchFocus() }
             )
@@ -129,12 +130,19 @@ final class DrawerWindowController {
         installMonitors()
     }
 
-    func hide() {
+    func hide(immediately: Bool = false) {
         guard isVisible, let panel else { return }
         isVisible = false
         stopSmoothScroll()
         removeMonitors()
         appState?.previewingItem = nil
+
+        if immediately {
+            // Immediately release Key Window back to the target app so synthetic ⌘V lands in its editor
+            panel.orderOut(nil)
+            panel.alphaValue = 0.0
+            return
+        }
 
         let currentFrame = panel.frame
         let hiddenRect = NSRect(
@@ -387,7 +395,7 @@ final class DrawerWindowController {
             if let index = numberKeyCodes.firstIndex(of: keyCode) {
                 let plainOnly = flags.contains(.shift)
                 appState.pasteItem(at: index, plainTextOnly: plainOnly) { [weak self] in
-                    self?.hide()
+                    self?.hide(immediately: true)
                 }
                 return nil
             }
@@ -406,7 +414,7 @@ final class DrawerWindowController {
             }
             let plainOnly = flags.contains(.shift)
             appState.pasteSelectedClip(plainTextOnly: plainOnly) { [weak self] in
-                self?.hide()
+                self?.hide(immediately: true)
             }
             return nil
         }

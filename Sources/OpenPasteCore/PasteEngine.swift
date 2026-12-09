@@ -130,14 +130,15 @@ public final class PasteEngine: @unchecked Sendable {
             return .copiedOnlyMissingPermission
         }
 
-        hotKeyManager.suppressBriefly(seconds: 0.25)
+        hotKeyManager.suppressBriefly(seconds: 0.3)
 
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
-            // Only re-activate target app if focus somehow shifted away
+        // Wait briefly after panel.orderOut(nil) so macOS finishes restoring Key Window to the target editor
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) {
+            // Re-activate target app if focus shifted away
             if let targetApp,
                NSWorkspace.shared.frontmostApplication?.processIdentifier != targetApp.processIdentifier {
                 targetApp.activate(options: [])
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.06) {
                     Self.sendCommandV()
                 }
             } else {
@@ -148,8 +149,13 @@ public final class PasteEngine: @unchecked Sendable {
     }
 
     private static func sendCommandV() {
-        // Use privateState so physically held modifiers (like Shift from ⇧Enter) don't bleed into ⌘V
-        guard let source = CGEventSource(stateID: .privateState) else { return }
+        // Match Maccy's proven CGEvent recipe: combinedSessionState + left-Command hardware mask (0x000008) + cgSessionEventTap
+        guard let source = CGEventSource(stateID: .combinedSessionState) else { return }
+        source.setLocalEventsFilterDuringSuppressionState(
+            [.permitLocalMouseEvents, .permitSystemDefinedEvents],
+            state: .eventSuppressionStateSuppressionInterval
+        )
+
         // Resolve V keycode dynamically for the active macOS keyboard layout (QWERTY/Dvorak/Colemak/etc.)
         let vKeyCode = Sauce.shared.keyCode(for: .v)
 
@@ -158,10 +164,12 @@ public final class PasteEngine: @unchecked Sendable {
             return
         }
 
-        keyDown.flags = .maskCommand
-        keyUp.flags = .maskCommand
+        // Explicitly set Command + NX_DEVICELCMDKEYMASK (0x000008) so Electron/VS Code/Chromium/native apps all accept ⌘V
+        let cmdFlags = CGEventFlags(rawValue: CGEventFlags.maskCommand.rawValue | 0x000008)
+        keyDown.flags = cmdFlags
+        keyUp.flags = cmdFlags
 
-        keyDown.post(tap: .cghidEventTap)
-        keyUp.post(tap: .cghidEventTap)
+        keyDown.post(tap: .cgSessionEventTap)
+        keyUp.post(tap: .cgSessionEventTap)
     }
 }

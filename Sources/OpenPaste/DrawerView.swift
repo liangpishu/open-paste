@@ -23,6 +23,7 @@ struct VisualEffectBlur: NSViewRepresentable {
 struct DrawerView: View {
     @ObservedObject var appState: AppState
     let onDismiss: () -> Void
+    let onDismissForPaste: () -> Void
     let onScrollToFirst: () -> Void
     let onBlurSearch: () -> Void
 
@@ -75,7 +76,7 @@ struct DrawerView: View {
                     onClose: { appState.previewingItem = nil },
                     onPaste: { plainOnly in
                         appState.previewingItem = nil
-                        appState.pasteItem(previewItem, plainTextOnly: plainOnly, hidePanel: onDismiss)
+                        appState.pasteItem(previewItem, plainTextOnly: plainOnly, hidePanel: onDismissForPaste)
                     }
                 )
                 .transition(.opacity)
@@ -357,7 +358,7 @@ struct DrawerView: View {
                                         appState.selectedClipID = item.id
                                     },
                                     onPaste: { plainOnly in
-                                        appState.pasteItem(item, plainTextOnly: plainOnly, hidePanel: onDismiss)
+                                        appState.pasteItem(item, plainTextOnly: plainOnly, hidePanel: onDismissForPaste)
                                     },
                                     onCopyOnly: { plainOnly in
                                         appState.copyOnly(item, plainTextOnly: plainOnly, hidePanel: onDismiss)
