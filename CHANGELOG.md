@@ -1,0 +1,60 @@
+# OpenPaste 更新与问题追踪日志
+
+用于持续记录已实现功能、已修复问题（含根因与改动文件）以及后续待优化项。
+
+---
+
+## 2026-12-09
+
+### Fix #3 — 双击卡片无法粘贴 & 粘贴/复制靠后条目后未置顶 (`83645cd`)
+
+- **现象**：
+  1. 双击已选中的卡片（尤其是富文本卡片）不会触发粘贴。
+  2. 选中列表中靠后的条目执行粘贴或复制后，该条目仍停留在原位置，导致最左侧 `⌘1` 与当前系统剪贴板 `⌘V` 不一致。
+- **根因**：
+  1. SwiftUI 中将 `.onTapGesture(count: 1)` 链在 `.onTapGesture(count: 2)` 外层，导致单击手势抢先消费事件；同时富文本预览使用的 `NSTextField` 拦截了鼠标点击，且无焦点 `NSPanel` 内的 `NSHostingView` 未覆写 `acceptsFirstMouse`。
+  2. 写入系统剪贴板时为防自循环跳过了监听采集，但未主动更新该条目在 SQLite 中的 `updated_at`。
+- **修复方案**：
+  - `Sources/OpenPaste/ClipCardView.swift`：合并为单 `.onTapGesture`，基于 `NSApp.currentEvent?.clickCount >= 2` 与 `NSEvent.doubleClickInterval` 精准识别双击（并支持 `⇧ + 双击` 纯文本粘贴）；新增 `PassiveTextField`（`hitTest` 返回 `nil`）确保富文本区域不拦截点击。
+  - `Sources/OpenPaste/DrawerPanel.swift`：使用 `FirstMouseHostingView`（`acceptsFirstMouse = true`），首击直接响应。
+  - `Sources/OpenPasteCore/DatabaseManager.swift` & `Sources/OpenPaste/AppState.swift`：新增 `promoteClipToTop(id:)`，粘贴或「仅复制」成功后立即刷新时间戳并置顶列表第一位。
+  - `Sources/OpenPasteSelfTest/main.swift`：补充置顶重排单元测试。
+
+---
+
+### Fix #2 — 顶部分类 Filter 切换错位 (`db0c3fe`)
+
+- **现象**：切换顶部标签（如点击「文本」或「富文本」）时，展示的列表结果错位为上一次选中的分类内容。
+- **根因**：Combine 的 `@Published` 属性（`$selectedTab` / `$searchQuery`）会在 `willSet` 阶段同步触发 `.sink`，回调里调用 `reloadClips()` 读取到的仍是赋值前的旧值；此外 `.code` 与 `.color` 类型未归入任何分类标签。
+- **修复方案**：
+  - `Sources/OpenPaste/AppState.swift`：修改 `reloadClips(query:tab:preserveSelection:)`，在 `.sink` 中直接将新发射的 `newTab` / `newQuery` 显式传入，彻底避免读取 `willSet` 旧状态。
+  - `Sources/OpenPasteCore/DatabaseManager.swift`：将 `fetchClips` 的单类型参数升级为 `kinds: [ClipKind]?`，让「文本」分类同时覆盖 `.text` / `.code` / `.color`。
+  - `Sources/OpenPasteSelfTest/main.swift`：补充多类型筛选单元测试。
+
+---
+
+### Fix #1 — 仅安装 CommandLineTools 时单元测试无法编译 (`42832b9`)
+
+- **现象**：本机仅安装 macOS CommandLineTools（未安装完整 Xcode.app），`swift test` 无法找到 `XCTest` / `Testing` 模块。
+- **修复方案**：
+  - `Package.swift` & `Sources/OpenPasteSelfTest/main.swift`：改用独立可执行测试目标 `OpenPasteSelfTest`，通过 `swift run OpenPasteSelfTest` 在纯 CommandLineTools 环境下零依赖运行核心逻辑断言。
+
+---
+
+### Feat — 初始版本发布 v1.0.0 (`42832b9`)
+
+- **核心能力**：
+  - 纯原生 Swift + SwiftUI + AppKit，零第三方依赖，打包产物 `dist/OpenPaste.app`（约 1.9 MB）。
+  - 无焦点全屏悬浮底部毛玻璃抽屉（`NonActivatingDrawerPanel`）+ Carbon 全局快捷键 `⇧⌘V` + `CGEvent` 私有事件源自动粘贴。
+  - SQLite WAL + FTS5 混合中英文搜索，>32KB 大文本 / RTF / HTML / 原图自动冷热分离外置至 `BlobStorage`，`ImageIO` 高效缩略图。
+  - 支持纯文本、富文本（双轨存储 + 深浅色对比度/字号规范化预览）、代码、链接、颜色卡片、图片、单/多文件（QuickLook 缩略图 + 失效提示）。
+  - 支持来源 App 主色顶栏、相对/精确日期显示、Pinboards 固定分组、空格键全文/大图预览、隐私 App 与敏感标记自动过滤、菜单栏偏好设置。
+
+---
+
+## 待跟进 / 后续迭代清单
+
+- [ ] 外接鼠标滚轮垂直滚动自动转为横向卡片滚动（可选体验增强）
+- [ ] 支持拖拽卡片内容直接拖放到其他应用窗口
+- [ ] 设置页自定义快捷键录制器（除预设组合外支持任意按键录制）
+- [ ] 打包自定义应用图标（`AppIcon.icns`）
