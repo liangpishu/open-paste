@@ -1,0 +1,233 @@
+import AppKit
+import Foundation
+import OpenPasteCore
+
+struct SelfTestFailure: Error, CustomStringConvertible {
+    let description: String
+}
+
+func assertEqual<T: Equatable>(_ a: T, _ b: T, _ message: String = "", file: String = #fileID, line: Int = #line) throws {
+    guard a == b else {
+        throw SelfTestFailure(description: "[\(file):\(line)] Expected \(a) == \(b). \(message)")
+    }
+}
+
+func assertTrue(_ condition: Bool, _ message: String = "", file: String = #fileID, line: Int = #line) throws {
+    guard condition else {
+        throw SelfTestFailure(description: "[\(file):\(line)] Assertion failed. \(message)")
+    }
+}
+
+func makeSandbox() throws -> (tempDir: URL, blobs: BlobStorage, db: DatabaseManager) {
+    let tempDir = FileManager.default.temporaryDirectory
+        .appendingPathComponent("OpenPasteSelfTest-\(UUID().uuidString)", isDirectory: true)
+    try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+    let blobs = try BlobStorage(baseDirectory: tempDir.appendingPathComponent("blobs", isDirectory: true))
+    let db = try DatabaseManager(databaseURL: tempDir.appendingPathComponent("test.sqlite"))
+    return (tempDir, blobs, db)
+}
+
+func testContentClassification() throws {
+    let colorHex = ContentClassifier.classifyText("#3b82f6", hasRichPayload: false)
+    try assertEqual(colorHex.kind, .color)
+    try assertEqual(colorHex.colorHex, "#3B82F6")
+
+    let shortHex = ContentClassifier.classifyText("#fff", hasRichPayload: false)
+    try assertEqual(shortHex.kind, .color)
+    try assertEqual(shortHex.colorHex, "#FFFFFF")
+
+    let rgbColor = ContentClassifier.classifyText("rgb(16, 185, 129)", hasRichPayload: false)
+    try assertEqual(rgbColor.kind, .color)
+    try assertEqual(rgbColor.colorHex, "#10B981")
+
+    let link = ContentClassifier.classifyText("https://www.github.com/apple/swift", hasRichPayload: false)
+    try assertEqual(link.kind, .link)
+    try assertEqual(link.linkHost, "github.com")
+
+    let rich = ContentClassifier.classifyText("Hello Rich World", hasRichPayload: true)
+    try assertEqual(rich.kind, .richText)
+
+    let code = ContentClassifier.classifyText("func greet() -> String {\n    return \"hi\"\n}", hasRichPayload: false)
+    try assertEqual(code.kind, .code)
+
+    let plain = ContentClassifier.classifyText("今天下午三点开会讨论需求", hasRichPayload: false)
+    try assertEqual(plain.kind, .text)
+}
+
+func testDatabaseInsertSearchDeduplicateAndDelete() throws {
+    let (tempDir, _, db) = try makeSandbox()
+    defer { try? FileManager.default.removeItem(at: tempDir) }
+
+    let draft1 = ClipDraft(
+        kind: .text,
+        contentHash: ContentClassifier.sha256Hex("text:Hello OpenPaste Clipboard"),
+        previewText: "Hello OpenPaste Clipboard",
+        searchableText: "Hello OpenPaste Clipboard",
+        plainTextInline: "Hello OpenPaste Clipboard",
+        characterCount: 25,
+        byteSize: 25,
+        sourceAppName: "Notes"
+    )
+    let (item1, _) = try db.insertClip(draft1, maxHistoryCount: 100)
+
+    let draft2 = ClipDraft(
+        kind: .text,
+        contentHash: ContentClassifier.sha256Hex("text:本地剪贴板中文搜索测试"),
+        previewText: "本地剪贴板中文搜索测试",
+        searchableText: "本地剪贴板中文搜索测试",
+        plainTextInline: "本地剪贴板中文搜索测试",
+        characterCount: 11,
+        byteSize: 33,
+        sourceAppName: "WeChat"
+    )
+    let (item2, _) = try db.insertClip(draft2, maxHistoryCount: 100)
+
+    let enMatches = try db.fetchClips(query: "OpenP")
+    try assertEqual(enMatches.count, 1)
+    try assertEqual(enMatches.first?.id, item1.id)
+
+    let zhMatches = try db.fetchClips(query: "中文搜索")
+    try assertEqual(zhMatches.count, 1)
+    try assertEqual(zhMatches.first?.id, item2.id)
+
+    let appMatches = try db.fetchClips(query: "WeChat")
+    try assertEqual(appMatches.count, 1)
+    try assertEqual(appMatches.first?.id, item2.id)
+
+    let touched = try db.touchIfExists(
+        contentHash: draft1.contentHash,
+        sourceAppBundleID: nil,
+        sourceAppName: "Safari",
+        sourceAppColorHex: "#007AFF",
+        timestamp: Date().addingTimeInterval(5)
+    )
+    try assertEqual(touched?.id, item1.id)
+    let ordered = try db.fetchClips()
+    try assertEqual(ordered.first?.id, item1.id)
+
+    _ = try db.deleteClip(id: item1.id)
+    let remaining = try db.fetchClips()
+    try assertEqual(remaining.count, 1)
+    try assertEqual(remaining.first?.id, item2.id)
+}
+
+func testLargeTextBlobOffloadingAndCleanup() throws {
+    let (tempDir, blobs, db) = try makeSandbox()
+    defer { try? FileManager.default.removeItem(at: tempDir) }
+
+    let bigText = String(repeating: "OpenPaste大文本性能测试1234567890\n", count: 3500)
+    try assertTrue(bigText.utf8.count > ContentClassifier.inlineTextThresholdBytes)
+
+    let blobPath = try blobs.saveText(bigText, ext: "txt")
+    let draft = ClipDraft(
+        kind: .text,
+        contentHash: ContentClassifier.sha256Hex("text:\(bigText)"),
+        previewText: ContentClassifier.makePreviewText(from: bigText),
+        searchableText: ContentClassifier.makeSearchableText(from: bigText),
+        plainTextInline: nil,
+        plainTextBlob: blobPath,
+        characterCount: bigText.count,
+        byteSize: Int64(bigText.utf8.count)
+    )
+
+    let (item, _) = try db.insertClip(draft, maxHistoryCount: 100)
+    try assertEqual(item.plainTextInline, nil)
+    try assertEqual(item.plainTextBlob, blobPath)
+    try assertTrue(item.previewText.count <= ContentClassifier.previewMaxCharacters + 2)
+    try assertEqual(blobs.loadFullPlainText(for: item), bigText)
+
+    let removedBlobs = try db.deleteClip(id: item.id)
+    try assertEqual(removedBlobs, [blobPath])
+    blobs.delete(relativePaths: removedBlobs)
+    try assertEqual(blobs.loadText(relativePath: blobPath), nil)
+}
+
+func testPinboardProtectsClipFromHistoryPruning() throws {
+    let (tempDir, _, db) = try makeSandbox()
+    defer { try? FileManager.default.removeItem(at: tempDir) }
+
+    let board = try db.createPinboard(name: "常用模板", colorHex: "#3B82F6")
+    let pinnedDraft = ClipDraft(
+        kind: .text,
+        contentHash: ContentClassifier.sha256Hex("pinned-item"),
+        previewText: "重要模板内容",
+        searchableText: "重要模板内容",
+        plainTextInline: "重要模板内容",
+        characterCount: 6,
+        byteSize: 18,
+        createdAt: Date().addingTimeInterval(-1000)
+    )
+    let (pinnedItem, _) = try db.insertClip(pinnedDraft, maxHistoryCount: 50)
+    try db.assignPinboard(clipID: pinnedItem.id, pinboardID: board.id)
+
+    for i in 0..<55 {
+        let d = ClipDraft(
+            kind: .text,
+            contentHash: ContentClassifier.sha256Hex("item-\(i)"),
+            previewText: "条目 \(i)",
+            searchableText: "条目 \(i)",
+            plainTextInline: "条目 \(i)",
+            characterCount: 5,
+            byteSize: 10,
+            createdAt: Date().addingTimeInterval(Double(i))
+        )
+        _ = try db.insertClip(d, maxHistoryCount: 50)
+    }
+
+    let pinnedList = try db.fetchClips(pinboardID: board.id)
+    try assertEqual(pinnedList.count, 1)
+    try assertEqual(pinnedList.first?.id, pinnedItem.id)
+    try assertEqual(try db.totalClipCount(), 51)
+}
+
+func testRichTextNormalizerClampsFontAndFixesDarkModeContrast() throws {
+    let darkTextOnBlack = NSMutableAttributedString(
+        string: "Huge Black Heading",
+        attributes: [
+            .font: NSFont.boldSystemFont(ofSize: 48),
+            .foregroundColor: NSColor.black
+        ]
+    )
+    let rtfData = try darkTextOnBlack.data(
+        from: NSRange(location: 0, length: darkTextOnBlack.length),
+        documentAttributes: [.documentType: NSAttributedString.DocumentType.rtf]
+    )
+
+    let normalized = RichTextNormalizer.previewAttributedString(
+        rtfData: rtfData,
+        htmlData: nil,
+        cacheKey: "unit-test-rtf",
+        isDarkMode: true
+    )
+
+    try assertTrue(normalized != nil, "Normalized attributed string should not be nil")
+    let attrs = normalized!.attributes(at: 0, effectiveRange: nil)
+    let font = attrs[.font] as? NSFont
+    try assertTrue(font != nil)
+    try assertTrue(font!.pointSize <= 14.5, "Font size should be clamped <= 14.5pt")
+
+    let fg = (attrs[.foregroundColor] as? NSColor)?.usingColorSpace(.sRGB)
+    try assertTrue(fg != nil)
+    try assertTrue(fg!.redComponent > 0.7, "Black text should be lifted to high-contrast light text in dark mode")
+}
+
+let suite: [(String, () throws -> Void)] = [
+    ("Content classification", testContentClassification),
+    ("SQLite insert, FTS5 + CJK search, dedup, delete", testDatabaseInsertSearchDeduplicateAndDelete),
+    ("Large text >32KB blob offloading & cleanup", testLargeTextBlobOffloadingAndCleanup),
+    ("Pinboard protection from history pruning", testPinboardProtectsClipFromHistoryPruning),
+    ("RichTextNormalizer font clamp & dark mode contrast", testRichTextNormalizerClampsFontAndFixesDarkModeContrast)
+]
+
+var passed = 0
+for (name, fn) in suite {
+    do {
+        try fn()
+        print("PASS: \(name)")
+        passed += 1
+    } catch {
+        fputs("FAIL: \(name) -> \(error)\n", stderr)
+        exit(1)
+    }
+}
+print("All \(passed)/\(suite.count) OpenPasteCore tests passed.")

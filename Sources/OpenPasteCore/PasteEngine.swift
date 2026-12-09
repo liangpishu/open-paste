@@ -1,0 +1,166 @@
+import AppKit
+import ApplicationServices
+import Carbon
+import Foundation
+
+public enum PasteOutcome: Sendable {
+    case pasted
+    case copiedOnlyMissingPermission
+    case copiedOnlyAutoPasteDisabled
+    case failedMissingFiles
+    case failedMissingPayload
+}
+
+public final class PasteEngine: @unchecked Sendable {
+    private let blobStorage: BlobStorage
+    private let monitor: ClipboardMonitor
+    private let hotKeyManager: HotKeyManager
+    private let pasteboard: NSPasteboard
+
+    public init(
+        blobStorage: BlobStorage,
+        monitor: ClipboardMonitor,
+        hotKeyManager: HotKeyManager,
+        pasteboard: NSPasteboard = .general
+    ) {
+        self.blobStorage = blobStorage
+        self.monitor = monitor
+        self.hotKeyManager = hotKeyManager
+        self.pasteboard = pasteboard
+    }
+
+    public static func hasAccessibilityPermission() -> Bool {
+        AXIsProcessTrusted()
+    }
+
+    public static func requestAccessibilityPermissionPrompt() {
+        let key = kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String
+        let options = [key: true] as CFDictionary
+        _ = AXIsProcessTrustedWithOptions(options)
+    }
+
+    public static func openAccessibilitySettings() {
+        if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility") {
+            NSWorkspace.shared.open(url)
+        }
+    }
+
+    /// Writes the clip item's payload back to the system pasteboard without triggering re-capture.
+    @discardableResult
+    public func writeToPasteboard(item: ClipItem, plainTextOnly: Bool) -> PasteOutcome {
+        monitor.markInternalWrite()
+        pasteboard.clearContents()
+
+        switch item.kind {
+        case .file:
+            let existingURLs = item.fileEntries
+                .filter { $0.existsOnDisk }
+                .map { URL(fileURLWithPath: $0.path) as NSURL }
+            guard !existingURLs.isEmpty else {
+                monitor.markInternalWrite()
+                return .failedMissingFiles
+            }
+            pasteboard.writeObjects(existingURLs)
+            monitor.markInternalWrite()
+            return .pasted
+
+        case .image:
+            guard let imageBlob = item.imageBlob,
+                  let data = blobStorage.loadData(relativePath: imageBlob) else {
+                monitor.markInternalWrite()
+                return .failedMissingPayload
+            }
+            if let image = NSImage(data: data) {
+                pasteboard.writeObjects([image])
+                // Also attach raw PNG bytes so browsers/chat apps receive crisp lossless data
+                if imageBlob.hasSuffix(".png") {
+                    pasteboard.setData(data, forType: .png)
+                }
+            } else {
+                pasteboard.setData(data, forType: .png)
+            }
+            monitor.markInternalWrite()
+            return .pasted
+
+        case .richText:
+            let fullPlain = blobStorage.loadFullPlainText(for: item)
+            if plainTextOnly {
+                pasteboard.setString(fullPlain, forType: .string)
+            } else {
+                let pbItem = NSPasteboardItem()
+                pbItem.setString(fullPlain, forType: .string)
+                if let rtfBlob = item.rtfBlob, let rtfData = blobStorage.loadData(relativePath: rtfBlob) {
+                    pbItem.setData(rtfData, forType: .rtf)
+                }
+                if let htmlBlob = item.htmlBlob, let htmlData = blobStorage.loadData(relativePath: htmlBlob) {
+                    pbItem.setData(htmlData, forType: .html)
+                }
+                pasteboard.writeObjects([pbItem])
+            }
+            monitor.markInternalWrite()
+            return .pasted
+
+        case .text, .code, .link, .color:
+            let fullPlain = blobStorage.loadFullPlainText(for: item)
+            pasteboard.setString(fullPlain, forType: .string)
+            monitor.markInternalWrite()
+            return .pasted
+        }
+    }
+
+    /// Writes item to pasteboard, hides the drawer, and synthesizes ⌘V into the previously focused app.
+    public func paste(
+        item: ClipItem,
+        plainTextOnly: Bool,
+        targetApp: NSRunningApplication?,
+        autoPaste: Bool,
+        hidePanel: () -> Void
+    ) -> PasteOutcome {
+        let writeOutcome = writeToPasteboard(item: item, plainTextOnly: plainTextOnly)
+        guard writeOutcome == .pasted else {
+            return writeOutcome
+        }
+
+        hidePanel()
+
+        guard autoPaste else {
+            return .copiedOnlyAutoPasteDisabled
+        }
+        guard Self.hasAccessibilityPermission() else {
+            return .copiedOnlyMissingPermission
+        }
+
+        hotKeyManager.suppressBriefly(seconds: 0.25)
+
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
+            // Only re-activate target app if focus somehow shifted away
+            if let targetApp,
+               NSWorkspace.shared.frontmostApplication?.processIdentifier != targetApp.processIdentifier {
+                targetApp.activate(options: [])
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
+                    Self.sendCommandV()
+                }
+            } else {
+                Self.sendCommandV()
+            }
+        }
+        return .pasted
+    }
+
+    private static func sendCommandV() {
+        // Use privateState so physically held modifiers (like Shift from ⇧Enter) don't bleed into ⌘V
+        guard let source = CGEventSource(stateID: .privateState) else { return }
+        let vKeyCode = CGKeyCode(kVK_ANSI_V)
+
+        guard let keyDown = CGEvent(keyboardEventSource: source, virtualKey: vKeyCode, keyDown: true),
+              let keyUp = CGEvent(keyboardEventSource: source, virtualKey: vKeyCode, keyDown: false) else {
+            return
+        }
+
+        keyDown.flags = .maskCommand
+        keyUp.flags = .maskCommand
+
+        keyDown.post(tap: .cghidEventTap)
+        keyUp.post(tap: .cghidEventTap)
+    }
+}

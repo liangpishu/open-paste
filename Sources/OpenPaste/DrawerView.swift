@@ -1,0 +1,408 @@
+import AppKit
+import OpenPasteCore
+import SwiftUI
+
+struct VisualEffectBlur: NSViewRepresentable {
+    let material: NSVisualEffectView.Material
+    let blendingMode: NSVisualEffectView.BlendingMode
+
+    func makeNSView(context: Context) -> NSVisualEffectView {
+        let view = NSVisualEffectView()
+        view.material = material
+        view.blendingMode = blendingMode
+        view.state = .active
+        return view
+    }
+
+    func updateNSView(_ nsView: NSVisualEffectView, context: Context) {
+        nsView.material = material
+        nsView.blendingMode = blendingMode
+    }
+}
+
+struct DrawerView: View {
+    @ObservedObject var appState: AppState
+    let onDismiss: () -> Void
+
+    @FocusState private var searchFieldFocused: Bool
+    @State private var newPinboardName = ""
+    @State private var newPinboardColor = "#3B82F6"
+    @Environment(\.colorScheme) private var colorScheme
+
+    private let pinboardColorPresets = [
+        "#3B82F6", "#10B981", "#F59E0B", "#EC4899", "#8B5CF6", "#EF4444"
+    ]
+
+    var body: some View {
+        ZStack {
+            // Paste-style frosted glass drawer backdrop
+            VisualEffectBlur(material: .hudWindow, blendingMode: .behindWindow)
+                .overlay(
+                    colorScheme == .dark
+                        ? Color.black.opacity(0.28)
+                        : Color.white.opacity(0.22)
+                )
+
+            VStack(spacing: 0) {
+                topBar
+                cardsStrip
+                bottomHintBar
+            }
+
+            if let toast = appState.toastMessage {
+                VStack {
+                    Spacer()
+                    Text(toast)
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 7)
+                        .background(Color.black.opacity(0.78))
+                        .clipShape(Capsule())
+                        .shadow(radius: 6)
+                        .padding(.bottom, 34)
+                }
+                .transition(.opacity.combined(with: .move(edge: .bottom)))
+                .animation(.easeOut(duration: 0.18), value: appState.toastMessage)
+            }
+
+            if let previewItem = appState.previewingItem {
+                QuickPreviewOverlay(
+                    item: previewItem,
+                    blobStorage: appState.blobStorage,
+                    onClose: { appState.previewingItem = nil },
+                    onPaste: { plainOnly in
+                        appState.previewingItem = nil
+                        appState.pasteItem(previewItem, plainTextOnly: plainOnly, hidePanel: onDismiss)
+                    }
+                )
+                .transition(.opacity)
+            }
+        }
+        .clipShape(UnevenRoundedRectangle(topLeadingRadius: 18, bottomLeadingRadius: 0, bottomTrailingRadius: 0, topTrailingRadius: 18))
+        .overlay(alignment: .top) {
+            Rectangle()
+                .fill(colorScheme == .dark ? Color.white.opacity(0.16) : Color.black.opacity(0.10))
+                .frame(height: 0.8)
+        }
+        .onChange(of: appState.isSearchFocused) { _, focused in
+            searchFieldFocused = focused
+        }
+        .onChange(of: searchFieldFocused) { _, focused in
+            if appState.isSearchFocused != focused {
+                appState.isSearchFocused = focused
+            }
+        }
+    }
+
+    // MARK: - Top Bar (Search + Tabs + Pinboards + Settings)
+
+    private var topBar: some View {
+        HStack(spacing: 12) {
+            // Search capsule
+            HStack(spacing: 6) {
+                Image(systemName: "magnifyingglass")
+                    .font(.system(size: 12.5, weight: .medium))
+                    .foregroundStyle(.secondary)
+
+                TextField("搜索历史、来源应用或文件名…", text: $appState.searchQuery)
+                    .textFieldStyle(.plain)
+                    .font(.system(size: 12.5))
+                    .focused($searchFieldFocused)
+
+                if !appState.searchQuery.isEmpty {
+                    Button {
+                        appState.searchQuery = ""
+                    } label: {
+                        Image(systemName: "xmark.circle.fill")
+                            .font(.system(size: 12))
+                            .foregroundStyle(.secondary)
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .padding(.horizontal, 10)
+            .frame(width: 240, height: 30)
+            .background(
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .fill(colorScheme == .dark ? Color.white.opacity(0.10) : Color.black.opacity(0.06))
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .strokeBorder(
+                        searchFieldFocused ? Color.accentColor.opacity(0.75) : Color.clear,
+                        lineWidth: 1.2
+                    )
+            )
+
+            // Tabs & Pinboards
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 6) {
+                    tabPill(title: "剪贴板历史", dotHex: nil, tab: .all)
+                    tabPill(title: "文本", dotHex: nil, tab: .kind(.text))
+                    tabPill(title: "富文本", dotHex: nil, tab: .kind(.richText))
+                    tabPill(title: "图片", dotHex: nil, tab: .kind(.image))
+                    tabPill(title: "链接", dotHex: nil, tab: .kind(.link))
+                    tabPill(title: "文件", dotHex: nil, tab: .kind(.file))
+
+                    if !appState.pinboards.isEmpty {
+                        Divider()
+                            .frame(height: 16)
+                            .padding(.horizontal, 2)
+
+                        ForEach(appState.pinboards) { board in
+                            tabPill(title: board.name, dotHex: board.colorHex, tab: .pinboard(board.id))
+                                .contextMenu {
+                                    Button("删除分组「\(board.name)」", role: .destructive) {
+                                        appState.deletePinboard(board)
+                                    }
+                                }
+                        }
+                    }
+
+                    Button {
+                        newPinboardName = ""
+                        appState.isCreatingPinboard = true
+                    } label: {
+                        Image(systemName: "plus")
+                            .font(.system(size: 11, weight: .bold))
+                            .foregroundStyle(.secondary)
+                            .frame(width: 24, height: 24)
+                            .background(Color.primary.opacity(0.07))
+                            .clipShape(Circle())
+                    }
+                    .buttonStyle(.plain)
+                    .help("新建 Pinboard 分组")
+                    .popover(isPresented: $appState.isCreatingPinboard, arrowEdge: .bottom) {
+                        newPinboardPopover
+                    }
+                }
+            }
+
+            Spacer(minLength: 8)
+
+            // Accessibility permission prompt pill if needed
+            if appState.settings.autoPasteEnabled && !appState.hasAccessibilityPermission {
+                Button {
+                    PasteEngine.requestAccessibilityPermissionPrompt()
+                    PasteEngine.openAccessibilitySettings()
+                } label: {
+                    Label("开启自动粘贴权限", systemImage: "hand.raised.fill")
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(.orange)
+                        .padding(.horizontal, 9)
+                        .padding(.vertical, 4)
+                        .background(Color.orange.opacity(0.14))
+                        .clipShape(Capsule())
+                }
+                .buttonStyle(.plain)
+                .help("在「系统设置 → 隐私与安全性 → 辅助功能」中勾选 OpenPaste 后即可回车自动粘贴")
+            }
+
+            // Monitoring status badge if paused
+            if appState.isMonitoringPaused {
+                Button {
+                    appState.togglePauseMonitoring()
+                } label: {
+                    Label("已暂停", systemImage: "pause.circle.fill")
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(.yellow)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 4)
+                        .background(Color.yellow.opacity(0.15))
+                        .clipShape(Capsule())
+                }
+                .buttonStyle(.plain)
+            }
+
+            Button {
+                onDismiss()
+                appState.onOpenSettings?()
+            } label: {
+                Image(systemName: "gearshape")
+                    .font(.system(size: 14, weight: .medium))
+                    .foregroundStyle(.secondary)
+                    .frame(width: 28, height: 28)
+                    .background(Color.primary.opacity(0.06))
+                    .clipShape(Circle())
+            }
+            .buttonStyle(.plain)
+            .help("偏好设置")
+        }
+        .padding(.horizontal, 18)
+        .frame(height: 50)
+    }
+
+    private func tabPill(title: String, dotHex: String?, tab: DrawerTab) -> some View {
+        let isActive = appState.selectedTab == tab
+        return Button {
+            appState.selectedTab = tab
+        } label: {
+            HStack(spacing: 5) {
+                if let dotHex, let ns = AppColorExtractor.nsColor(fromHex: dotHex) {
+                    Circle()
+                        .fill(Color(nsColor: ns))
+                        .frame(width: 7, height: 7)
+                }
+                Text(title)
+                    .font(.system(size: 12, weight: isActive ? .semibold : .medium))
+            }
+            .foregroundStyle(isActive ? Color.white : Color.primary.opacity(0.82))
+            .padding(.horizontal, 11)
+            .padding(.vertical, 5)
+            .background(
+                Capsule()
+                    .fill(isActive ? Color.accentColor : Color.primary.opacity(0.07))
+            )
+        }
+        .buttonStyle(.plain)
+    }
+
+    private var newPinboardPopover: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("新建固定分组")
+                .font(.system(size: 13, weight: .semibold))
+            TextField("例如：常用代码、邮箱模板", text: $newPinboardName)
+                .textFieldStyle(.roundedBorder)
+                .frame(width: 210)
+                .onSubmit {
+                    submitNewPinboard()
+                }
+            HStack(spacing: 8) {
+                ForEach(pinboardColorPresets, id: \.self) { hex in
+                    let color = AppColorExtractor.nsColor(fromHex: hex).map { Color(nsColor: $0) } ?? .blue
+                    Circle()
+                        .fill(color)
+                        .frame(width: 18, height: 18)
+                        .overlay(
+                            Circle()
+                                .strokeBorder(Color.white, lineWidth: newPinboardColor == hex ? 2 : 0)
+                        )
+                        .onTapGesture { newPinboardColor = hex }
+                }
+            }
+            HStack {
+                Spacer()
+                Button("取消") {
+                    appState.isCreatingPinboard = false
+                }
+                Button("创建") {
+                    submitNewPinboard()
+                }
+                .buttonStyle(.borderedProminent)
+                .disabled(newPinboardName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            }
+        }
+        .padding(14)
+    }
+
+    private func submitNewPinboard() {
+        appState.createPinboard(name: newPinboardName, colorHex: newPinboardColor)
+        appState.isCreatingPinboard = false
+        newPinboardName = ""
+    }
+
+    // MARK: - Horizontal Cards Strip
+
+    private var cardsStrip: some View {
+        Group {
+            if appState.clips.isEmpty {
+                VStack(spacing: 8) {
+                    Image(systemName: appState.searchQuery.isEmpty ? "doc.on.clipboard" : "magnifyingglass")
+                        .font(.system(size: 32, weight: .light))
+                        .foregroundStyle(.secondary)
+                    Text(appState.searchQuery.isEmpty ? "暂无剪贴板记录" : "没有找到匹配「\(appState.searchQuery)」的内容")
+                        .font(.system(size: 13.5, weight: .medium))
+                        .foregroundStyle(.secondary)
+                    Text(appState.searchQuery.isEmpty ? "在任意应用中使用 ⌘C 复制文本、图片或文件，这里会自动收录" : "尝试更换关键词或按 Esc 清空搜索")
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(.tertiary)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                ScrollViewReader { proxy in
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        LazyHStack(spacing: 14) {
+                            ForEach(Array(appState.clips.enumerated()), id: \.element.id) { idx, item in
+                                ClipCardView(
+                                    item: item,
+                                    index: idx,
+                                    isSelected: appState.selectedClipID == item.id,
+                                    pinboards: appState.pinboards,
+                                    blobStorage: appState.blobStorage,
+                                    onSelect: {
+                                        appState.selectedClipID = item.id
+                                    },
+                                    onPaste: { plainOnly in
+                                        appState.pasteItem(item, plainTextOnly: plainOnly, hidePanel: onDismiss)
+                                    },
+                                    onCopyOnly: { plainOnly in
+                                        appState.copyOnly(item, plainTextOnly: plainOnly, hidePanel: onDismiss)
+                                    },
+                                    onDelete: {
+                                        appState.deleteClip(item)
+                                    },
+                                    onPreview: {
+                                        appState.selectedClipID = item.id
+                                        appState.previewingItem = item
+                                    },
+                                    onAssignPinboard: { boardID in
+                                        appState.assignPinboard(clip: item, pinboardID: boardID)
+                                    }
+                                )
+                                .id(item.id)
+                                .onAppear {
+                                    appState.loadMoreIfNeeded(currentItem: item)
+                                }
+                            }
+                        }
+                        .padding(.horizontal, 18)
+                        .padding(.vertical, 12)
+                    }
+                    .onChange(of: appState.selectedClipID) { _, newID in
+                        guard let newID else { return }
+                        withAnimation(.easeOut(duration: 0.16)) {
+                            proxy.scrollTo(newID, anchor: .center)
+                        }
+                    }
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    // MARK: - Subtle Bottom Shortcut Hint Bar
+
+    private var bottomHintBar: some View {
+        HStack(spacing: 14) {
+            hintItem("← →", "切换")
+            hintItem("↵", "粘贴")
+            hintItem("⇧↵", "纯文本")
+            hintItem("Space", "预览")
+            hintItem("⌫", "删除")
+            hintItem("⌘1–9", "速贴")
+            hintItem("Esc", "关闭")
+            Spacer()
+            Text("共 \(appState.clips.count) 项")
+                .font(.system(size: 10.5))
+                .foregroundStyle(.tertiary)
+        }
+        .padding(.horizontal, 18)
+        .frame(height: 26)
+    }
+
+    private func hintItem(_ key: String, _ label: String) -> some View {
+        HStack(spacing: 4) {
+            Text(key)
+                .font(.system(size: 10, weight: .semibold, design: .rounded))
+                .foregroundStyle(.secondary)
+                .padding(.horizontal, 5)
+                .padding(.vertical, 1)
+                .background(Color.primary.opacity(0.07))
+                .clipShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
+            Text(label)
+                .font(.system(size: 10.5))
+                .foregroundStyle(.tertiary)
+        }
+    }
+}
