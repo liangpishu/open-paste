@@ -101,7 +101,17 @@ struct SettingsView: View {
 
     private var storageTab: some View {
         Form {
-            Section("容量与保护") {
+            Section("容量与保留策略") {
+                Picker("历史保留时长（不含固定分组）", selection: $settings.retentionDays) {
+                    Text("1 天").tag(1)
+                    Text("7 天（1 周）").tag(7)
+                    Text("14 天（2 周，默认）").tag(14)
+                    Text("30 天（1 个月）").tag(30)
+                    Text("90 天（3 个月）").tag(90)
+                    Text("365 天（1 年）").tag(365)
+                    Text("永久保留").tag(0)
+                }
+
                 Picker("最大保留历史条数（不含固定分组）", selection: $settings.maxHistoryCount) {
                     Text("200 条").tag(200)
                     Text("500 条").tag(500)
@@ -109,6 +119,10 @@ struct SettingsView: View {
                     Text("3,000 条").tag(3000)
                     Text("5,000 条").tag(5000)
                 }
+
+                Text("超过保留时长或最大条数的未固定记录会自动清理并回收缓存，固定在分组中的内容永久保留。")
+                    .font(.system(size: 11))
+                    .foregroundStyle(.secondary)
 
                 HStack {
                     Text("当前已存条目")

@@ -252,6 +252,65 @@ func testRichTextContentHashDiffersForSameLengthColors() throws {
     try assertTrue(ContentClassifier.sha256Hex(redHTML) != ContentClassifier.sha256Hex(greenHTML))
 }
 
+func testRetentionPrunesExpiredUnpinnedAndKeepsPinnedAndFresh() throws {
+    let (tempDir, blobs, db) = try makeSandbox()
+    defer { try? FileManager.default.removeItem(at: tempDir) }
+
+    let board = try db.createPinboard(name: "永久收藏", colorHex: "#10B981")
+    let now = Date()
+    let twentyDaysAgo = now.addingTimeInterval(-20 * 86_400)
+    let threeDaysAgo = now.addingTimeInterval(-3 * 86_400)
+    let fourteenDaysCutoff = now.addingTimeInterval(-14 * 86_400)
+
+    let expiredBlob = try blobs.saveText(String(repeating: "expired ", count: 5000), ext: "txt")
+    let (expiredUnpinned, _) = try db.insertClip(
+        ClipDraft(
+            kind: .text,
+            contentHash: ContentClassifier.sha256Hex("expired-unpinned"),
+            previewText: "20天前未固定",
+            searchableText: "20天前未固定",
+            plainTextBlob: expiredBlob,
+            createdAt: twentyDaysAgo
+        ),
+        maxHistoryCount: 100
+    )
+
+    let (expiredPinned, _) = try db.insertClip(
+        ClipDraft(
+            kind: .text,
+            contentHash: ContentClassifier.sha256Hex("expired-pinned"),
+            previewText: "20天前已固定",
+            searchableText: "20天前已固定",
+            plainTextInline: "20天前已固定",
+            createdAt: twentyDaysAgo
+        ),
+        maxHistoryCount: 100
+    )
+    try db.assignPinboard(clipID: expiredPinned.id, pinboardID: board.id)
+
+    let (freshUnpinned, _) = try db.insertClip(
+        ClipDraft(
+            kind: .text,
+            contentHash: ContentClassifier.sha256Hex("fresh-unpinned"),
+            previewText: "3天前未固定",
+            searchableText: "3天前未固定",
+            plainTextInline: "3天前未固定",
+            createdAt: threeDaysAgo
+        ),
+        maxHistoryCount: 100
+    )
+
+    let prunedBlobs = try db.pruneExpiredUnpinned(olderThan: fourteenDaysCutoff)
+    try assertEqual(prunedBlobs, [expiredBlob])
+    blobs.delete(relativePaths: prunedBlobs)
+    try assertEqual(blobs.loadText(relativePath: expiredBlob), nil)
+
+    let remainingIDs = Set(try db.fetchClips().map(\.id))
+    try assertTrue(!remainingIDs.contains(expiredUnpinned.id), "Expired unpinned clip must be pruned")
+    try assertTrue(remainingIDs.contains(expiredPinned.id), "Expired pinned clip must be preserved")
+    try assertTrue(remainingIDs.contains(freshUnpinned.id), "Fresh unpinned clip must be preserved")
+}
+
 func testLargeTextBlobOffloadingAndCleanup() throws {
     let (tempDir, blobs, db) = try makeSandbox()
     defer { try? FileManager.default.removeItem(at: tempDir) }
@@ -359,7 +418,8 @@ let suite: [(String, () throws -> Void)] = [
     ("Pinboard protection from history pruning", testPinboardProtectsClipFromHistoryPruning),
     ("RichTextNormalizer font clamp & dark mode contrast", testRichTextNormalizerClampsFontAndFixesDarkModeContrast),
     ("Failed paste preserves existing clipboard", testFailedPastePreservesExistingClipboard),
-    ("Rich text content hash differs for same-length colors", testRichTextContentHashDiffersForSameLengthColors)
+    ("Rich text content hash differs for same-length colors", testRichTextContentHashDiffersForSameLengthColors),
+    ("Retention pruning removes expired unpinned and preserves pinned/fresh", testRetentionPrunesExpiredUnpinnedAndKeepsPinnedAndFresh)
 ]
 
 var passed = 0

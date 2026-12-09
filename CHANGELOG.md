@@ -6,7 +6,16 @@
 
 ## 2026-12-09
 
-### Feat — 自动化 Universal `.dmg` 打包与 GitHub Actions 自动发布 Release
+### Feat — 历史保留时长自动清理（默认 14 天 / 2 周）
+
+- `Sources/OpenPasteCore/SettingsStore.swift`：新增 `retentionDays` 配置（默认 **14 天 / 2 周**，可选 `1 天 / 7 天 / 14 天 / 30 天 / 90 天 / 365 天 / 永久保留`）。
+- `Sources/OpenPasteCore/DatabaseManager.swift`：新增 `pruneExpiredUnpinned(olderThan:)` 与 `pruneUnpinnedToLimit(_:)`，按时间与条数双重自动清理过期未固定历史并回收对应 `blobs/` 文件，固定在 Pinboards 分组里的内容永久保留。
+- `Sources/OpenPaste/AppState.swift` & `SettingsView.swift`：应用启动、每小时定时及修改保留时长/条数上限时自动执行清理；偏好设置「存储与历史」页新增保留时长选择器。
+- `Sources/OpenPasteSelfTest/main.swift`：新增过期清理回归测试（验证 20 天前未固定条目及 blob 均被清除，同时保留 20 天前已固定条目与 3 天前未固定条目），全部 **8/8** 通过。
+
+---
+
+### Feat — 自动化 Universal `.dmg` 打包与 GitHub Actions 自动发布 Release (`f2d48d5`)
 
 - `scripts/build-app.sh`：新增 `OPENPASTE_VERSION` 动态版本号注入与 `OPENPASTE_UNIVERSAL=1` 双架构（Apple Silicon `arm64` + Intel `x86_64`）通用编译支持。
 - `scripts/build-dmg.sh`：使用 macOS 原生 `hdiutil` 生成包含 `OpenPaste.app` 与 `Applications` 拖放快捷方式的压缩 `.dmg` 及 `SHA256SUMS.txt`。

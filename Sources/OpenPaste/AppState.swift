@@ -51,6 +51,7 @@ final class AppState: ObservableObject {
     private var fetchTask: Task<Void, Never>?
     private var statsTask: Task<Void, Never>?
     private var toastDismissTask: Task<Void, Never>?
+    private var maintenanceTimer: Timer?
 
     init() throws {
         self.blobStorage = try BlobStorage()
@@ -69,9 +70,15 @@ final class AppState: ObservableObject {
         )
 
         setupBindings()
+        runRetentionMaintenance()
+        startMaintenanceTimer()
         reloadPinboards()
         reloadClips()
         refreshStats()
+    }
+
+    deinit {
+        maintenanceTimer?.invalidate()
     }
 
     private func setupBindings() {
@@ -114,6 +121,66 @@ final class AppState: ObservableObject {
                 self.reloadClips(query: self.searchQuery, tab: newTab, preserveSelection: false)
             }
             .store(in: &cancellables)
+
+        settings.$retentionDays
+            .dropFirst()
+            .removeDuplicates()
+            .sink { [weak self] newDays in
+                guard let self else { return }
+                self.runRetentionMaintenance(retentionDays: newDays, maxHistoryCount: self.settings.maxHistoryCount)
+            }
+            .store(in: &cancellables)
+
+        settings.$maxHistoryCount
+            .dropFirst()
+            .removeDuplicates()
+            .sink { [weak self] newMax in
+                guard let self else { return }
+                self.runRetentionMaintenance(retentionDays: self.settings.retentionDays, maxHistoryCount: newMax)
+            }
+            .store(in: &cancellables)
+    }
+
+    private func startMaintenanceTimer() {
+        maintenanceTimer?.invalidate()
+        let timer = Timer(timeInterval: 3600, repeats: true) { [weak self] _ in
+            Task { @MainActor in
+                self?.runRetentionMaintenance()
+            }
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        maintenanceTimer = timer
+    }
+
+    func runRetentionMaintenance(retentionDays: Int? = nil, maxHistoryCount: Int? = nil) {
+        let effectiveDays = retentionDays ?? settings.retentionDays
+        let effectiveMax = maxHistoryCount ?? settings.maxHistoryCount
+        let db = database
+        let storage = blobStorage
+
+        Task { [weak self] in
+            let removedCount = await Task.detached(priority: .utility) { () -> Int in
+                var blobsToRemove: [String] = []
+                if effectiveDays > 0 {
+                    let cutoff = Date().addingTimeInterval(-TimeInterval(effectiveDays) * 86_400)
+                    if let expired = try? db.pruneExpiredUnpinned(olderThan: cutoff) {
+                        blobsToRemove.append(contentsOf: expired)
+                    }
+                }
+                if let overflow = try? db.pruneUnpinnedToLimit(effectiveMax) {
+                    blobsToRemove.append(contentsOf: overflow)
+                }
+                if !blobsToRemove.isEmpty {
+                    storage.delete(relativePaths: blobsToRemove)
+                }
+                return blobsToRemove.count
+            }.value
+
+            guard let self else { return }
+            self.reloadClips(preserveSelection: true)
+            self.refreshStats()
+            _ = removedCount
+        }
     }
 
     func prepareForPresentation() {

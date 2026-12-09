@@ -414,6 +414,34 @@ public final class DatabaseManager: @unchecked Sendable {
         }
     }
 
+    /// Removes unpinned clips whose `updated_at` is older than `cutoffDate`, returning their blob paths for disk cleanup.
+    public func pruneExpiredUnpinned(olderThan cutoffDate: Date) throws -> [String] {
+        try dbPool.write { db in
+            let cutoffTs = cutoffDate.timeIntervalSince1970
+            let records = try ClipRecord.fetchAll(
+                db,
+                sql: "SELECT * FROM clips WHERE pinboard_id IS NULL AND updated_at < ?",
+                arguments: [cutoffTs]
+            )
+            guard !records.isEmpty else { return [] }
+            let blobs = records.flatMap(\.allBlobPaths)
+            for record in records {
+                if let id = record.id {
+                    try db.execute(sql: "DELETE FROM clips WHERE id = ?", arguments: [id])
+                    try db.execute(sql: "DELETE FROM clips_fts WHERE rowid = ?", arguments: [id])
+                }
+            }
+            return blobs
+        }
+    }
+
+    /// Enforces `maxHistoryCount` on unpinned clips immediately (e.g. after lowering the limit in Settings).
+    public func pruneUnpinnedToLimit(_ maxHistoryCount: Int) throws -> [String] {
+        try dbPool.write { db in
+            try pruneUnpinned(db, maxHistoryCount: max(50, maxHistoryCount))
+        }
+    }
+
     public func assignPinboard(clipID: Int64, pinboardID: Int64?) throws {
         try dbPool.write { db in
             try db.execute(

@@ -20,6 +20,11 @@ public final class SettingsStore: ObservableObject, @unchecked Sendable {
         didSet { defaults.set(maxHistoryCount, forKey: Keys.maxHistoryCount) }
     }
 
+    /// Number of days to retain unpinned clips (0 = keep forever, only bounded by maxHistoryCount). Default: 14 days (2 weeks).
+    @Published public var retentionDays: Int {
+        didSet { defaults.set(retentionDays, forKey: Keys.retentionDays) }
+    }
+
     @Published public var maxTextBytes: Int {
         didSet { defaults.set(maxTextBytes, forKey: Keys.maxTextBytes) }
     }
@@ -49,6 +54,7 @@ public final class SettingsStore: ObservableObject, @unchecked Sendable {
 
     private enum Keys {
         static let maxHistoryCount = "openpaste.maxHistoryCount"
+        static let retentionDays = "openpaste.retentionDays"
         static let maxTextBytes = "openpaste.maxTextBytes"
         static let maxImageBytes = "openpaste.maxImageBytes"
         static let autoPasteEnabled = "openpaste.autoPasteEnabled"
@@ -61,6 +67,12 @@ public final class SettingsStore: ObservableObject, @unchecked Sendable {
         self.defaults = defaults
         let savedMax = defaults.integer(forKey: Keys.maxHistoryCount)
         self.maxHistoryCount = savedMax > 0 ? savedMax : 1000
+
+        if defaults.object(forKey: Keys.retentionDays) != nil {
+            self.retentionDays = max(0, defaults.integer(forKey: Keys.retentionDays))
+        } else {
+            self.retentionDays = 14
+        }
 
         let savedText = defaults.integer(forKey: Keys.maxTextBytes)
         self.maxTextBytes = savedText > 0 ? savedText : 10 * 1024 * 1024
