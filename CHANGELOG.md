@@ -6,7 +6,16 @@
 
 ## 2026-12-09
 
-### Fix #13 — 搜索防抖回车防贴错、清空历史二次确认、损坏图片保护与时间戳自动刷新
+### Feat — 自动化 Universal `.dmg` 打包与 GitHub Actions 自动发布 Release
+
+- `scripts/build-app.sh`：新增 `OPENPASTE_VERSION` 动态版本号注入与 `OPENPASTE_UNIVERSAL=1` 双架构（Apple Silicon `arm64` + Intel `x86_64`）通用编译支持。
+- `scripts/build-dmg.sh`：使用 macOS 原生 `hdiutil` 生成包含 `OpenPaste.app` 与 `Applications` 拖放快捷方式的压缩 `.dmg` 及 `SHA256SUMS.txt`。
+- `.github/workflows/release.yml`：配置 GitHub Actions（`macos-15` Runner），支持推送 `v*` 标签或网页手动触发自动自测、打双架构 `.dmg` 并发布到 GitHub Releases。
+- `README.md`：新增 GitHub Releases 直接下载安装与 `.dmg` 构建说明。
+
+---
+
+### Fix #13 — 搜索防抖回车防贴错、清空历史二次确认、损坏图片保护与时间戳自动刷新 (`d85ed4a`)
 
 - **消除搜索防抖期按回车贴错旧项**（`AppState.swift`）：记录已生效的 `appliedSearchQuery` / `appliedTab`；在 110ms 防抖未落定时按 `Enter` 或 `⌘1–9`，立即同步执行一次当前筛选查询再粘贴最新匹配项（无结果则安全跳过）。
 - **「清空未固定历史」补齐二次确认**（`SettingsView.swift`、`OpenPasteApp.swift`）：偏好设置新增 `confirmationDialog`，菜单栏新增原生 `NSAlert` 确认弹窗，避免误触丢失历史。

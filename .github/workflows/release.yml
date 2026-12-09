@@ -1,0 +1,82 @@
+name: Release macOS DMG
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag (e.g. v1.0.0)'
+        required: true
+        default: 'v1.0.0'
+
+permissions:
+  contents: write
+
+jobs:
+  build-and-release:
+    runs-on: macos-15
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Resolve release version
+        id: meta
+        run: |
+          if [[ "${{ github.event_name }}" == "workflow_dispatch" ]]; then
+            TAG="${{ github.event.inputs.tag }}"
+          else
+            TAG="${GITHUB_REF_NAME}"
+          fi
+          VERSION="${TAG#v}"
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
+
+      - name: Run OpenPasteCore self-tests
+        run: swift run OpenPasteSelfTest
+
+      - name: Build Universal OpenPaste.app and DMG
+        env:
+          OPENPASTE_VERSION: ${{ steps.meta.outputs.version }}
+          OPENPASTE_UNIVERSAL: "1"
+        run: |
+          chmod +x scripts/build-app.sh scripts/build-dmg.sh
+          ./scripts/build-dmg.sh
+          codesign --verify --deep --strict dist/OpenPaste.app
+          lipo -info dist/OpenPaste.app/Contents/MacOS/OpenPaste
+          ls -la dist/OpenPaste.app/Contents/Resources
+
+      - name: Create or update GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ steps.meta.outputs.tag }}
+          VERSION: ${{ steps.meta.outputs.version }}
+        run: |
+          DMG_FILE="dist/OpenPaste-v${VERSION}-universal.dmg"
+          SHA_FILE="dist/SHA256SUMS.txt"
+
+          cat > /tmp/release-notes.md <<'EOF'
+          ## OpenPaste macOS Universal (Apple Silicon + Intel)
+
+          ### 安装步骤
+          1. 下载下方 `.dmg` 文件并双击打开；
+          2. 将 **OpenPaste.app** 拖入 **Applications（应用程序）** 文件夹；
+          3. **首次打开放行（未公证开源版）**：如 macOS 提示「无法验证开发者 / 已损坏」，在终端执行以下命令去掉下载隔离标记即可正常打开：
+             ```bash
+             xattr -cr /Applications/OpenPaste.app
+             ```
+          4. **启用回车 / 双击自动粘贴**：在 **系统设置 → 隐私与安全性 → 辅助功能（设备控制和数据访问）** 中勾选 `OpenPaste`。
+
+          > 说明：如需在未来覆盖升级版本时自动保留权限，建议使用本机固定证书本地打包（详见 README）。
+          EOF
+
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" "$DMG_FILE" "$SHA_FILE" --clobber
+            gh release edit "$TAG" --notes-file /tmp/release-notes.md
+          else
+            gh release create "$TAG" "$DMG_FILE" "$SHA_FILE" \
+              --title "OpenPaste ${TAG}" \
+              --notes-file /tmp/release-notes.md
+          fi

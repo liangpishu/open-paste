@@ -20,7 +20,16 @@
 - **Pinboards 固定分组**：自定义彩色分组，固定项不受历史保留上限自动清理影响。
 - **隐私保护**：自动忽略密码管理器及 `org.nspasteboard.ConcealedType` / `TransientType` 敏感内容；收录超限或失败时通过无焦点悬浮 HUD 轻提示。
 
-## 环境要求与构建
+## 直接下载安装（推荐）
+
+前往 [GitHub Releases](https://github.com/liangpishu/open-paste/releases/latest) 直接下载通用版 `.dmg`（同时支持 Apple Silicon 与 Intel Mac），双击打开后将 **OpenPaste.app** 拖入 **Applications** 文件夹即可。
+
+> **首次打开说明**：云端 Release 为免费开源 Ad-hoc 签名包（未做 Apple 公证），首次从浏览器下载打开若提示「无法验证开发者 / 已损坏」，执行一行命令放行即可：
+> ```bash
+> xattr -cr /Applications/OpenPaste.app
+> ```
+
+## 从源码构建与打包 DMG
 
 - **系统要求**：macOS 14.0+（仅需 Apple Command Line Tools 即可编译，无需完整 Xcode）
 
@@ -29,8 +38,11 @@
 swift run OpenPasteSelfTest
 
 # 编译并打包成标准 OpenPaste.app（输出在 dist/OpenPaste.app）
-chmod +x scripts/build-app.sh
+chmod +x scripts/build-app.sh scripts/build-dmg.sh
 ./scripts/build-app.sh
+
+# 打包通用架构（Apple Silicon + Intel）安装包 .dmg
+./scripts/build-dmg.sh
 
 # 启动应用
 open dist/OpenPaste.app

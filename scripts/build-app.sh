@@ -4,27 +4,49 @@ set -euo pipefail
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 APP_NAME="OpenPaste"
 BUNDLE_ID="com.openpaste.app"
+APP_VERSION="${OPENPASTE_VERSION:-1.0.0}"
+APP_BUILD="${OPENPASTE_BUILD:-1}"
+UNIVERSAL="${OPENPASTE_UNIVERSAL:-0}"
 DIST_DIR="$ROOT_DIR/dist"
 APP_BUNDLE="$DIST_DIR/$APP_NAME.app"
 CONTENTS_DIR="$APP_BUNDLE/Contents"
 MACOS_DIR="$CONTENTS_DIR/MacOS"
 RESOURCES_DIR="$CONTENTS_DIR/Resources"
 
-echo "==> Building $APP_NAME (release)..."
 cd "$ROOT_DIR"
-swift build -c release
 
-BIN_DIR="$(swift build -c release --show-bin-path)"
-BIN_PATH="$BIN_DIR/$APP_NAME"
-if [[ ! -f "$BIN_PATH" ]]; then
-  echo "Error: compiled binary not found at $BIN_PATH" >&2
-  exit 1
+if [[ "$UNIVERSAL" == "1" ]]; then
+  echo "==> Building $APP_NAME v$APP_VERSION (release, universal arm64 + x86_64 via lipo)..."
+  swift build -c release --triple arm64-apple-macosx
+  swift build -c release --triple x86_64-apple-macosx
+  ARM_BIN_DIR="$(swift build -c release --triple arm64-apple-macosx --show-bin-path)"
+  X86_BIN_DIR="$(swift build -c release --triple x86_64-apple-macosx --show-bin-path)"
+  ARM_BIN="$ARM_BIN_DIR/$APP_NAME"
+  X86_BIN="$X86_BIN_DIR/$APP_NAME"
+  if [[ ! -f "$ARM_BIN" || ! -f "$X86_BIN" ]]; then
+    echo "Error: expected binaries at $ARM_BIN and $X86_BIN" >&2
+    exit 1
+  fi
+  BIN_DIR="$ARM_BIN_DIR"
+else
+  echo "==> Building $APP_NAME v$APP_VERSION (release, native arch)..."
+  swift build -c release
+  BIN_DIR="$(swift build -c release --show-bin-path)"
+  BIN_PATH="$BIN_DIR/$APP_NAME"
+  if [[ ! -f "$BIN_PATH" ]]; then
+    echo "Error: compiled binary not found at $BIN_PATH" >&2
+    exit 1
+  fi
 fi
 
 echo "==> Assembling $APP_BUNDLE..."
 rm -rf "$APP_BUNDLE"
 mkdir -p "$MACOS_DIR" "$RESOURCES_DIR"
-cp "$BIN_PATH" "$MACOS_DIR/$APP_NAME"
+if [[ "$UNIVERSAL" == "1" ]]; then
+  lipo -create "$ARM_BIN" "$X86_BIN" -output "$MACOS_DIR/$APP_NAME"
+else
+  cp "$BIN_PATH" "$MACOS_DIR/$APP_NAME"
+fi
 chmod +x "$MACOS_DIR/$APP_NAME"
 
 # Copy app icon if present
@@ -32,7 +54,7 @@ if [[ -f "$ROOT_DIR/assets/AppIcon.icns" ]]; then
   cp "$ROOT_DIR/assets/AppIcon.icns" "$RESOURCES_DIR/AppIcon.icns"
 fi
 
-# Copy any SwiftPM resource bundles (e.g. KeyboardShortcuts localizations) into Contents/Resources
+# Copy any SwiftPM resource bundles (e.g. KeyboardShortcuts & GRDB resources) into Contents/Resources
 for bundle in "$BIN_DIR"/*.bundle; do
   if [[ -d "$bundle" ]]; then
     cp -R "$bundle" "$RESOURCES_DIR/"
@@ -61,9 +83,9 @@ cat > "$CONTENTS_DIR/Info.plist" <<EOF
     <key>CFBundlePackageType</key>
     <string>APPL</string>
     <key>CFBundleShortVersionString</key>
-    <string>1.0.0</string>
+    <string>$APP_VERSION</string>
     <key>CFBundleVersion</key>
-    <string>1</string>
+    <string>$APP_BUILD</string>
     <key>LSMinimumSystemVersion</key>
     <string>14.0</string>
     <key>LSUIElement</key>
@@ -93,8 +115,3 @@ echo "==> Refreshing LaunchServices icon registration..."
 
 echo "==> Done! App bundle created at:"
 echo "    $APP_BUNDLE"
-echo ""
-echo "You can launch it now with:"
-echo "    open \"$APP_BUNDLE\""
-echo "Or install it to /Applications:"
-echo "    cp -R \"$APP_BUNDLE\" /Applications/"
