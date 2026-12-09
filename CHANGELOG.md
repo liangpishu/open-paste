@@ -6,7 +6,16 @@
 
 ## 2026-12-09
 
-### Feat & Perf #8 — 120Hz 顺滑惯性横向滚轮 + 重开自动回首条 + 一键「第一条」按钮
+### Fix #9 — 修复按 `Space` 预览误触搜索框并跳回第一条的问题
+
+- **现象**：选中某张卡片后按 `Space` 不会打开预览，反而聚焦搜索框并跳回第 1 条记录。
+- **根因**：`panel.makeKey()` 后 AppKit 自动将 `firstResponder` 分配给了搜索框 `NSTextField`，且点击卡片时未释放该焦点，导致 `Space` 被当成普通字符输入搜索框（`" "`），触发 `reloadClips` 将选中项重置回第 1 条。
+- **修复**：
+  - `Sources/OpenPaste/DrawerPanel.swift` & `DrawerView.swift`：新增 `resignSearchFocus()`，在面板弹出与点击卡片时主动释放搜索框焦点，默认保持卡片导航模式；当搜索词为空或预览已打开时，`Space` 始终直接切换预览而不会输入前导空格。
+
+---
+
+### Feat & Perf #8 — 120Hz 顺滑惯性横向滚轮 + 重开自动回首条 + 一键「第一条」按钮 (`bef70c8`)
 
 - **横向滚轮顺滑度升级**：
   - `Sources/OpenPaste/DrawerPanel.swift`：外接鼠标离散滚轮改为 120Hz 指数缓动插值滚动（单格步进提升至 `≥130pt`、快滚自动叠加惯性加速），触控板垂直滚动系数提升至 `1.45×` 并保留原生惯性。

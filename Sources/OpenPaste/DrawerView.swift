@@ -24,6 +24,7 @@ struct DrawerView: View {
     @ObservedObject var appState: AppState
     let onDismiss: () -> Void
     let onScrollToFirst: () -> Void
+    let onBlurSearch: () -> Void
 
     @FocusState private var searchFieldFocused: Bool
     @State private var newPinboardName = ""
@@ -352,6 +353,7 @@ struct DrawerView: View {
                                     pinboards: appState.pinboards,
                                     blobStorage: appState.blobStorage,
                                     onSelect: {
+                                        onBlurSearch()
                                         appState.selectedClipID = item.id
                                     },
                                     onPaste: { plainOnly in

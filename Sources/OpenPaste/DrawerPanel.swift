@@ -93,7 +93,8 @@ final class DrawerWindowController {
             let rootView = DrawerView(
                 appState: appState,
                 onDismiss: { [weak self] in self?.hide() },
-                onScrollToFirst: { [weak self] in self?.scrollCardsToStart(animated: true) }
+                onScrollToFirst: { [weak self] in self?.scrollCardsToStart(animated: true) },
+                onBlurSearch: { [weak self] in self?.resignSearchFocus() }
             )
             let hosting = FirstMouseHostingView(rootView: rootView)
             hosting.frame = NSRect(origin: .zero, size: targetRect.size)
@@ -110,6 +111,12 @@ final class DrawerWindowController {
         // orderFrontRegardless + makeKey keeps the frontmost app active while letting the panel receive keys
         panel.orderFrontRegardless()
         panel.makeKey()
+        // Prevent AppKit from auto-focusing the search TextField on panel presentation
+        resignSearchFocus()
+        DispatchQueue.main.async { [weak self] in
+            guard let self, self.isVisible, self.appState?.isSearchFocused == false else { return }
+            self.resignSearchFocus()
+        }
         isVisible = true
 
         NSAnimationContext.runAnimationGroup { ctx in
@@ -250,6 +257,11 @@ final class DrawerWindowController {
         return nil
     }
 
+    func resignSearchFocus() {
+        appState?.isSearchFocused = false
+        panel?.makeFirstResponder(nil)
+    }
+
     func scrollCardsToStart(animated: Bool) {
         guard let panel, let scrollView = findCardsScrollView(in: panel.contentView) else { return }
         if !animated {
@@ -337,10 +349,16 @@ final class DrawerWindowController {
             }
             if !appState.searchQuery.isEmpty {
                 appState.searchQuery = ""
-                appState.isSearchFocused = false
+                resignSearchFocus()
                 return nil
             }
             hide()
+            return nil
+        }
+
+        // If preview overlay is open, Space immediately closes it regardless of responder
+        if flags.isEmpty && keyCode == kVK_Space && appState.previewingItem != nil {
+            appState.previewingItem = nil
             return nil
         }
 
@@ -422,8 +440,12 @@ final class DrawerWindowController {
             }
 
             if keyCode == kVK_DownArrow || keyCode == kVK_Tab {
-                appState.isSearchFocused = false
-                panel?.makeFirstResponder(nil)
+                resignSearchFocus()
+                return nil
+            }
+            if flags.isEmpty && keyCode == kVK_Space && appState.searchQuery.isEmpty {
+                resignSearchFocus()
+                appState.togglePreviewForSelected()
                 return nil
             }
             if keyCode == kVK_LeftArrow && appState.searchQuery.isEmpty {
