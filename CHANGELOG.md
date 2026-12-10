@@ -4,6 +4,19 @@
 
 ---
 
+## 2026-12-10
+
+### Perf — 息屏节能、唤醒零重绘抖动与定时器合并优化
+
+- `Sources/OpenPasteCore/ClipboardMonitor.swift`：监听 `NSWorkspace.willSleepNotification` / `screensDidSleepNotification` 与唤醒通知，息屏/休眠期间自动停用剪贴板轮询定时器，亮屏时无缝恢复；定时器增加 `tolerance = 0.08` 配合系统节能合并唤醒。
+- `Sources/OpenPaste/AppState.swift`：
+  - `reloadPinboards()` 移至后台线程异步加载且仅在变化时更新状态；
+  - `reloadClips()` 对比新旧列表后再写回 `@Published`，内容未变化时重新唤起 `⇧⌘V` 零整表 diff，避免首次滑入动画卡顿；
+  - 每小时保留期清理定时器设置 `tolerance = 300`，且未实际删除任何过期记录时跳过不必要的刷新与磁盘目录扫描。
+- `Sources/OpenPaste/SettingsView.swift`：辅助功能权限一旦授权成功即退出 1.5s 轮询协程，消除常驻后台空转。
+
+---
+
 ## 2026-12-09
 
 ### Feat — 历史保留时长自动清理（默认 14 天 / 2 周）

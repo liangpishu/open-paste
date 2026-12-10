@@ -11,6 +11,9 @@ public final class ClipboardMonitor: @unchecked Sendable {
 
     private let processingQueue = DispatchQueue(label: "com.openpaste.clipboard.processing", qos: .utility)
     private var timer: Timer?
+    private var sleepObservers: [NSObjectProtocol] = []
+    private var isStarted: Bool = false
+    private var isSystemAsleep: Bool = false
     private var lastChangeCount: Int
     private var suppressUntil: Date = .distantPast
     private var isPaused: Bool = false
@@ -40,19 +43,78 @@ public final class ClipboardMonitor: @unchecked Sendable {
         self.lastChangeCount = pasteboard.changeCount
     }
 
+    deinit {
+        stop()
+    }
+
     public func start() {
         stop()
+        isStarted = true
+        isSystemAsleep = false
         lastChangeCount = pasteboard.changeCount
+        startPollingTimer()
+        installSleepObservers()
+    }
+
+    public func stop() {
+        isStarted = false
+        stopPollingTimer()
+        removeSleepObservers()
+    }
+
+    private func startPollingTimer() {
+        stopPollingTimer()
         let timer = Timer(timeInterval: 0.25, repeats: true) { [weak self] _ in
             self?.pollPasteboard()
         }
+        // Allow macOS timer coalescing to reduce idle power wakeups
+        timer.tolerance = 0.08
         RunLoop.main.add(timer, forMode: .common)
         self.timer = timer
     }
 
-    public func stop() {
+    private func stopPollingTimer() {
         timer?.invalidate()
         timer = nil
+    }
+
+    private func installSleepObservers() {
+        removeSleepObservers()
+        let nc = NSWorkspace.shared.notificationCenter
+        let sleepNames: [NSNotification.Name] = [
+            NSWorkspace.willSleepNotification,
+            NSWorkspace.screensDidSleepNotification
+        ]
+        let wakeNames: [NSNotification.Name] = [
+            NSWorkspace.didWakeNotification,
+            NSWorkspace.screensDidWakeNotification
+        ]
+        for name in sleepNames {
+            let obs = nc.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                guard let self, self.isStarted else { return }
+                self.isSystemAsleep = true
+                self.stopPollingTimer()
+            }
+            sleepObservers.append(obs)
+        }
+        for name in wakeNames {
+            let obs = nc.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                guard let self, self.isStarted, self.isSystemAsleep else { return }
+                self.isSystemAsleep = false
+                if self.timer == nil {
+                    self.startPollingTimer()
+                }
+            }
+            sleepObservers.append(obs)
+        }
+    }
+
+    private func removeSleepObservers() {
+        let nc = NSWorkspace.shared.notificationCenter
+        for obs in sleepObservers {
+            nc.removeObserver(obs)
+        }
+        sleepObservers.removeAll()
     }
 
     public func setPaused(_ paused: Bool) {

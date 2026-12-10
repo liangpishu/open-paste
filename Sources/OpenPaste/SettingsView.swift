@@ -34,10 +34,10 @@ struct SettingsView: View {
             appState.refreshStats()
         }
         .task {
-            // Lightweight zero-I/O permission polling only while the Settings window is actually visible
-            while !Task.isCancelled {
+            // Lightweight zero-I/O permission polling only while Settings is visible; exits cleanly once granted
+            while !Task.isCancelled && !appState.hasAccessibilityPermission {
                 try? await Task.sleep(nanoseconds: 1_500_000_000)
-                guard !appState.hasAccessibilityPermission else { continue }
+                guard !Task.isCancelled else { break }
                 let isSettingsVisible = NSApp.windows.contains { $0.title == "OpenPaste 偏好设置" && $0.isVisible }
                 if isSettingsVisible {
                     appState.refreshAccessibilityPermission()

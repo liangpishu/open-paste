@@ -148,6 +148,8 @@ final class AppState: ObservableObject {
                 self?.runRetentionMaintenance()
             }
         }
+        // Coalesce hourly maintenance with system wakeups to minimize energy impact
+        timer.tolerance = 300
         RunLoop.main.add(timer, forMode: .common)
         maintenanceTimer = timer
     }
@@ -159,7 +161,8 @@ final class AppState: ObservableObject {
         let storage = blobStorage
 
         Task { [weak self] in
-            let removedCount = await Task.detached(priority: .utility) { () -> Int in
+            let didPrune = await Task.detached(priority: .utility) { () -> Bool in
+                let beforeCount = (try? db.totalClipCount()) ?? 0
                 var blobsToRemove: [String] = []
                 if effectiveDays > 0 {
                     let cutoff = Date().addingTimeInterval(-TimeInterval(effectiveDays) * 86_400)
@@ -173,18 +176,18 @@ final class AppState: ObservableObject {
                 if !blobsToRemove.isEmpty {
                     storage.delete(relativePaths: blobsToRemove)
                 }
-                return blobsToRemove.count
+                let afterCount = (try? db.totalClipCount()) ?? beforeCount
+                return afterCount != beforeCount || !blobsToRemove.isEmpty
             }.value
 
-            guard let self else { return }
+            guard let self, didPrune else { return }
             self.reloadClips(preserveSelection: true)
             self.refreshStats()
-            _ = removedCount
         }
     }
 
     func prepareForPresentation() {
-        hasAccessibilityPermission = PasteEngine.hasAccessibilityPermission()
+        refreshAccessibilityPermission()
         isSearchFocused = false
         previewingItem = nil
         if !searchQuery.isEmpty {
@@ -201,9 +204,18 @@ final class AppState: ObservableObject {
     }
 
     func reloadPinboards() {
-        pinboards = (try? database.fetchPinboards()) ?? []
-        if case .pinboard(let id) = selectedTab, !pinboards.contains(where: { $0.id == id }) {
-            selectedTab = .all
+        let db = database
+        Task { [weak self] in
+            let boards = await Task.detached(priority: .userInitiated) {
+                (try? db.fetchPinboards()) ?? []
+            }.value
+            guard let self else { return }
+            if self.pinboards != boards {
+                self.pinboards = boards
+            }
+            if case .pinboard(let id) = self.selectedTab, !boards.contains(where: { $0.id == id }) {
+                self.selectedTab = .all
+            }
         }
     }
 
@@ -241,17 +253,25 @@ final class AppState: ObservableObject {
             }.value
 
             guard !Task.isCancelled, let self, self.queryGeneration == generation else { return }
-            self.clips = fetched
-            self.matchingTotalCount = total
+            if self.clips != fetched {
+                self.clips = fetched
+            }
+            if self.matchingTotalCount != total {
+                self.matchingTotalCount = total
+            }
             self.appliedSearchQuery = effectiveQuery
             self.appliedTab = effectiveTab
             self.currentOffset = fetched.count
             self.hasMorePages = fetched.count < total && fetched.count == limit
 
+            let nextSelected: Int64?
             if preserveSelection, let previousSelected, self.clips.contains(where: { $0.id == previousSelected }) {
-                self.selectedClipID = previousSelected
+                nextSelected = previousSelected
             } else {
-                self.selectedClipID = self.clips.first?.id
+                nextSelected = self.clips.first?.id
+            }
+            if self.selectedClipID != nextSelected {
+                self.selectedClipID = nextSelected
             }
         }
     }
