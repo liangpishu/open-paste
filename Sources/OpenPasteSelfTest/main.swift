@@ -311,6 +311,78 @@ func testRetentionPrunesExpiredUnpinnedAndKeepsPinnedAndFresh() throws {
     try assertTrue(remainingIDs.contains(freshUnpinned.id), "Fresh unpinned clip must be preserved")
 }
 
+func testLinkMetadataCustomTitleSearchAndUnpinRefresh() throws {
+    let (tempDir, blobs, db) = try makeSandbox()
+    defer { try? FileManager.default.removeItem(at: tempDir) }
+
+    let twentyDaysAgo = Date().addingTimeInterval(-20 * 86_400)
+    let (linkItem, _) = try db.insertClip(
+        ClipDraft(
+            kind: .link,
+            contentHash: ContentClassifier.sha256Hex("link:https://github.com/liangpishu/open-paste"),
+            previewText: "https://github.com/liangpishu/open-paste",
+            searchableText: "https://github.com/liangpishu/open-paste",
+            plainTextInline: "https://github.com/liangpishu/open-paste",
+            linkHost: "github.com",
+            createdAt: twentyDaysAgo
+        ),
+        maxHistoryCount: 100
+    )
+
+    let faviconPath = try blobs.saveData(Data([0x89, 0x50, 0x4E, 0x47]), ext: "png")
+    _ = try db.updateLinkMetadata(clipID: linkItem.id, linkTitle: "OpenPaste — macOS Clipboard Manager", faviconBlob: faviconPath)
+    try db.updateCustomTitle(clipID: linkItem.id, customTitle: "UAT 发布仓库")
+
+    let byLinkTitle = try db.fetchClips(query: "Clipboard Manager")
+    try assertEqual(byLinkTitle.count, 1)
+    try assertEqual(byLinkTitle.first?.linkTitle, "OpenPaste — macOS Clipboard Manager")
+    try assertEqual(byLinkTitle.first?.linkFaviconBlob, faviconPath)
+
+    let byCustomTitle = try db.fetchClips(query: "UAT 发布")
+    try assertEqual(byCustomTitle.count, 1)
+    try assertEqual(byCustomTitle.first?.customTitle, "UAT 发布仓库")
+
+    // Default favorite pinboard creation + unpin refreshes updated_at so old clip doesn't immediately expire
+    let favBoard = try db.ensureDefaultFavoritePinboard()
+    try assertEqual(favBoard.name, "常用收藏")
+    try db.assignPinboard(clipID: linkItem.id, pinboardID: favBoard.id)
+    try assertEqual(try db.countUnpinnedAffected(retentionDays: 14, maxHistoryCount: 100), 0)
+
+    try db.assignPinboard(clipID: linkItem.id, pinboardID: nil)
+    // After unpinning, updated_at is refreshed to now -> 0 clips affected by 14-day retention!
+    try assertEqual(try db.countUnpinnedAffected(retentionDays: 14, maxHistoryCount: 100), 0)
+
+    // Deleting the clip returns its favicon blob path too
+    let removedBlobs = try db.deleteClip(id: linkItem.id)
+    try assertTrue(removedBlobs.contains(faviconPath))
+}
+
+func testAffectedEstimationAndLoopbackFilter() throws {
+    let (tempDir, _, db) = try makeSandbox()
+    defer { try? FileManager.default.removeItem(at: tempDir) }
+
+    let oldDate = Date().addingTimeInterval(-30 * 86_400)
+    for i in 0..<3 {
+        _ = try db.insertClip(
+            ClipDraft(
+                kind: .text,
+                contentHash: ContentClassifier.sha256Hex("old-\(i)"),
+                previewText: "old \(i)",
+                searchableText: "old \(i)",
+                plainTextInline: "old \(i)",
+                createdAt: oldDate
+            ),
+            maxHistoryCount: 100
+        )
+    }
+    try assertEqual(try db.countUnpinnedAffected(retentionDays: 14, maxHistoryCount: 100), 3)
+    try assertEqual(try db.countUnpinnedAffected(retentionDays: 0, maxHistoryCount: 100), 0)
+
+    try assertTrue(LinkMetadataFetcher.shouldSkipHost("localhost"))
+    try assertTrue(LinkMetadataFetcher.shouldSkipHost("127.0.0.1"))
+    try assertTrue(!LinkMetadataFetcher.shouldSkipHost("github.com"))
+}
+
 func testLargeTextBlobOffloadingAndCleanup() throws {
     let (tempDir, blobs, db) = try makeSandbox()
     defer { try? FileManager.default.removeItem(at: tempDir) }
@@ -419,7 +491,9 @@ let suite: [(String, () throws -> Void)] = [
     ("RichTextNormalizer font clamp & dark mode contrast", testRichTextNormalizerClampsFontAndFixesDarkModeContrast),
     ("Failed paste preserves existing clipboard", testFailedPastePreservesExistingClipboard),
     ("Rich text content hash differs for same-length colors", testRichTextContentHashDiffersForSameLengthColors),
-    ("Retention pruning removes expired unpinned and preserves pinned/fresh", testRetentionPrunesExpiredUnpinnedAndKeepsPinnedAndFresh)
+    ("Retention pruning removes expired unpinned and preserves pinned/fresh", testRetentionPrunesExpiredUnpinnedAndKeepsPinnedAndFresh),
+    ("Link metadata, custom title search, default favorite, and unpin grace refresh", testLinkMetadataCustomTitleSearchAndUnpinRefresh),
+    ("Retention affected count estimation and loopback host skip", testAffectedEstimationAndLoopbackFilter)
 ]
 
 var passed = 0

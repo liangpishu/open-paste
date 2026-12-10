@@ -45,6 +45,9 @@ private struct ClipRecord: Codable, FetchableRecord, MutablePersistableRecord {
     var image_height: Int?
     var color_hex: String?
     var link_host: String?
+    var custom_title: String?
+    var link_title: String?
+    var link_favicon_blob: String?
     var source_app_bundle_id: String?
     var source_app_name: String?
     var source_app_color_hex: String?
@@ -57,7 +60,7 @@ private struct ClipRecord: Codable, FetchableRecord, MutablePersistableRecord {
     }
 
     var allBlobPaths: [String] {
-        [plain_text_blob, rtf_blob, html_blob, image_blob, thumbnail_blob].compactMap { $0 }
+        [plain_text_blob, rtf_blob, html_blob, image_blob, thumbnail_blob, link_favicon_blob].compactMap { $0 }
     }
 
     func toModel() -> ClipItem {
@@ -88,6 +91,9 @@ private struct ClipRecord: Codable, FetchableRecord, MutablePersistableRecord {
             imageHeight: image_height,
             colorHex: color_hex,
             linkHost: link_host,
+            customTitle: custom_title,
+            linkTitle: link_title,
+            linkFaviconBlob: link_favicon_blob,
             sourceAppBundleID: source_app_bundle_id,
             sourceAppName: source_app_name,
             sourceAppColorHex: source_app_color_hex,
@@ -176,6 +182,19 @@ public final class DatabaseManager: @unchecked Sendable {
             );
             """)
         }
+
+        migrator.registerMigration("v2_link_metadata_and_custom_title") { db in
+            let existingCols = Set(try db.columns(in: "clips").map(\.name))
+            if !existingCols.contains("custom_title") {
+                try db.execute(sql: "ALTER TABLE clips ADD COLUMN custom_title TEXT;")
+            }
+            if !existingCols.contains("link_title") {
+                try db.execute(sql: "ALTER TABLE clips ADD COLUMN link_title TEXT;")
+            }
+            if !existingCols.contains("link_favicon_blob") {
+                try db.execute(sql: "ALTER TABLE clips ADD COLUMN link_favicon_blob TEXT;")
+            }
+        }
         return migrator
     }
 
@@ -246,6 +265,9 @@ public final class DatabaseManager: @unchecked Sendable {
                 image_height: draft.imageHeight,
                 color_hex: draft.colorHex,
                 link_host: draft.linkHost,
+                custom_title: draft.customTitle,
+                link_title: draft.linkTitle,
+                link_favicon_blob: draft.linkFaviconBlob,
                 source_app_bundle_id: draft.sourceAppBundleID,
                 source_app_name: draft.sourceAppName,
                 source_app_color_hex: draft.sourceAppColorHex,
@@ -273,6 +295,48 @@ public final class DatabaseManager: @unchecked Sendable {
                 sql: "UPDATE clips SET thumbnail_blob = ? WHERE id = ?",
                 arguments: [thumbnailBlob, clipID]
             )
+        }
+    }
+
+    public func updateLinkMetadata(clipID: Int64, linkTitle: String?, faviconBlob: String?) throws -> String? {
+        try dbPool.write { db in
+            let oldFavicon = try String.fetchOne(db, sql: "SELECT link_favicon_blob FROM clips WHERE id = ?", arguments: [clipID])
+            try db.execute(
+                sql: """
+                UPDATE clips
+                SET link_title = COALESCE(?, link_title),
+                    link_favicon_blob = COALESCE(?, link_favicon_blob)
+                WHERE id = ?
+                """,
+                arguments: [linkTitle, faviconBlob, clipID]
+            )
+            if let linkTitle, !linkTitle.isEmpty {
+                try db.execute(
+                    sql: "UPDATE clips_fts SET searchable_text = searchable_text || ' ' || ? WHERE rowid = ?",
+                    arguments: [linkTitle, clipID]
+                )
+            }
+            if let faviconBlob, let oldFavicon, oldFavicon != faviconBlob {
+                return oldFavicon
+            }
+            return nil
+        }
+    }
+
+    public func updateCustomTitle(clipID: Int64, customTitle: String?) throws {
+        try dbPool.write { db in
+            let cleaned = customTitle?.trimmingCharacters(in: .whitespacesAndNewlines)
+            let finalValue = (cleaned?.isEmpty == false) ? cleaned : nil
+            try db.execute(
+                sql: "UPDATE clips SET custom_title = ? WHERE id = ?",
+                arguments: [finalValue, clipID]
+            )
+            if let finalValue {
+                try db.execute(
+                    sql: "UPDATE clips_fts SET searchable_text = searchable_text || ' ' || ? WHERE rowid = ?",
+                    arguments: [finalValue, clipID]
+                )
+            }
         }
     }
 
@@ -357,10 +421,12 @@ public final class DatabaseManager: @unchecked Sendable {
                     OR c.files_json LIKE ? ESCAPE '\\'
                     OR c.link_host LIKE ? ESCAPE '\\'
                     OR c.color_hex LIKE ? ESCAPE '\\'
+                    OR c.custom_title LIKE ? ESCAPE '\\'
+                    OR c.link_title LIKE ? ESCAPE '\\'
                 )
                 """)
                 args.append(ftsQuery)
-                for _ in 0..<6 {
+                for _ in 0..<8 {
                     args.append(likePattern)
                 }
             } else {
@@ -372,9 +438,11 @@ public final class DatabaseManager: @unchecked Sendable {
                     OR c.files_json LIKE ? ESCAPE '\\'
                     OR c.link_host LIKE ? ESCAPE '\\'
                     OR c.color_hex LIKE ? ESCAPE '\\'
+                    OR c.custom_title LIKE ? ESCAPE '\\'
+                    OR c.link_title LIKE ? ESCAPE '\\'
                 )
                 """)
-                for _ in 0..<6 {
+                for _ in 0..<8 {
                     args.append(likePattern)
                 }
             }
@@ -442,12 +510,68 @@ public final class DatabaseManager: @unchecked Sendable {
         }
     }
 
+    /// Estimates exact number of unpinned clips that would be removed by applying `(retentionDays, maxHistoryCount)`.
+    public func countUnpinnedAffected(retentionDays: Int, maxHistoryCount: Int, now: Date = Date()) throws -> Int {
+        try dbPool.read { db in
+            let safeMax = max(50, maxHistoryCount)
+            var affectedIDs = Set<Int64>()
+            if retentionDays > 0 {
+                let cutoffTs = now.addingTimeInterval(-TimeInterval(retentionDays) * 86_400).timeIntervalSince1970
+                let expiredIDs = try Int64.fetchAll(
+                    db,
+                    sql: "SELECT id FROM clips WHERE pinboard_id IS NULL AND updated_at < ?",
+                    arguments: [cutoffTs]
+                )
+                affectedIDs.formUnion(expiredIDs)
+            }
+            let remainingOrderedIDs = try Int64.fetchAll(
+                db,
+                sql: "SELECT id FROM clips WHERE pinboard_id IS NULL ORDER BY updated_at DESC"
+            ).filter { !affectedIDs.contains($0) }
+            if remainingOrderedIDs.count > safeMax {
+                affectedIDs.formUnion(remainingOrderedIDs.dropFirst(safeMax))
+            }
+            return affectedIDs.count
+        }
+    }
+
     public func assignPinboard(clipID: Int64, pinboardID: Int64?) throws {
         try dbPool.write { db in
-            try db.execute(
-                sql: "UPDATE clips SET pinboard_id = ? WHERE id = ?",
-                arguments: [pinboardID, clipID]
+            if let pinboardID {
+                try db.execute(
+                    sql: "UPDATE clips SET pinboard_id = ? WHERE id = ?",
+                    arguments: [pinboardID, clipID]
+                )
+            } else {
+                // Refresh updated_at when unpinning so a previously old pinned item gets a fresh retention window
+                try db.execute(
+                    sql: "UPDATE clips SET pinboard_id = NULL, updated_at = ? WHERE id = ?",
+                    arguments: [Date().timeIntervalSince1970, clipID]
+                )
+            }
+        }
+    }
+
+    /// Returns the default "常用收藏" pinboard (creating it on first use) for one-click star favoriting.
+    public func ensureDefaultFavoritePinboard(name: String = "常用收藏", colorHex: String = "#F59E0B") throws -> Pinboard {
+        try dbPool.write { db in
+            if let existing = try PinboardRecord.fetchOne(
+                db,
+                sql: "SELECT * FROM pinboards WHERE name = ? ORDER BY id ASC LIMIT 1",
+                arguments: [name]
+            ) {
+                return existing.toModel()
+            }
+            let nextOrder = (try Int.fetchOne(db, sql: "SELECT COALESCE(MAX(sort_order), 0) + 1 FROM pinboards")) ?? 1
+            var record = PinboardRecord(
+                id: nil,
+                name: name,
+                color_hex: colorHex,
+                sort_order: nextOrder,
+                created_at: Date().timeIntervalSince1970
             )
+            try record.insert(db)
+            return record.toModel()
         }
     }
 

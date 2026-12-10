@@ -25,6 +25,7 @@ final class AppState: ObservableObject {
     @Published var selectedClipID: Int64?
     @Published var isSearchFocused: Bool = false
     @Published var previewingItem: ClipItem?
+    @Published var renamingItem: ClipItem?
     @Published var isCreatingPinboard: Bool = false
     @Published var toastMessage: String?
     @Published var scrollToFirstToken: Int = 0
@@ -49,6 +50,10 @@ final class AppState: ObservableObject {
     private var hasMorePages = false
     private var isLoadingMore = false
     private var fetchTask: Task<Void, Never>?
+    private var pinboardTask: Task<Void, Never>?
+    private var pinboardGeneration = 0
+    private var maintenanceTask: Task<Void, Never>?
+    private var maintenanceGeneration = 0
     private var statsTask: Task<Void, Never>?
     private var toastDismissTask: Task<Void, Never>?
     private var maintenanceTimer: Timer?
@@ -95,6 +100,12 @@ final class AppState: ObservableObject {
             }
         }
 
+        monitor.onLinkMetadataUpdated = { [weak self] _ in
+            Task { @MainActor in
+                self?.reloadClips(preserveSelection: true)
+            }
+        }
+
         monitor.onClipSkipped = { [weak self] reason in
             Task { @MainActor in
                 self?.showToast(reason)
@@ -121,31 +132,13 @@ final class AppState: ObservableObject {
                 self.reloadClips(query: self.searchQuery, tab: newTab, preserveSelection: false)
             }
             .store(in: &cancellables)
-
-        settings.$retentionDays
-            .dropFirst()
-            .removeDuplicates()
-            .sink { [weak self] newDays in
-                guard let self else { return }
-                self.runRetentionMaintenance(retentionDays: newDays, maxHistoryCount: self.settings.maxHistoryCount)
-            }
-            .store(in: &cancellables)
-
-        settings.$maxHistoryCount
-            .dropFirst()
-            .removeDuplicates()
-            .sink { [weak self] newMax in
-                guard let self else { return }
-                self.runRetentionMaintenance(retentionDays: self.settings.retentionDays, maxHistoryCount: newMax)
-            }
-            .store(in: &cancellables)
     }
 
     private func startMaintenanceTimer() {
         maintenanceTimer?.invalidate()
         let timer = Timer(timeInterval: 3600, repeats: true) { [weak self] _ in
             Task { @MainActor in
-                self?.runRetentionMaintenance()
+                self?.runRetentionMaintenance(notifyUser: false)
             }
         }
         // Coalesce hourly maintenance with system wakeups to minimize energy impact
@@ -154,14 +147,37 @@ final class AppState: ObservableObject {
         maintenanceTimer = timer
     }
 
-    func runRetentionMaintenance(retentionDays: Int? = nil, maxHistoryCount: Int? = nil) {
+    func estimateAffectedCount(retentionDays: Int, maxHistoryCount: Int) -> Int {
+        (try? database.countUnpinnedAffected(retentionDays: retentionDays, maxHistoryCount: maxHistoryCount)) ?? 0
+    }
+
+    func applyRetentionPolicy(retentionDays: Int, maxHistoryCount: Int, notifyUser: Bool) {
+        if settings.retentionDays != retentionDays {
+            settings.retentionDays = retentionDays
+        }
+        if settings.maxHistoryCount != maxHistoryCount {
+            settings.maxHistoryCount = maxHistoryCount
+        }
+        runRetentionMaintenance(retentionDays: retentionDays, maxHistoryCount: maxHistoryCount, notifyUser: notifyUser)
+    }
+
+    func runRetentionMaintenance(
+        retentionDays: Int? = nil,
+        maxHistoryCount: Int? = nil,
+        notifyUser: Bool = false
+    ) {
         let effectiveDays = retentionDays ?? settings.retentionDays
         let effectiveMax = maxHistoryCount ?? settings.maxHistoryCount
         let db = database
         let storage = blobStorage
 
-        Task { [weak self] in
-            let didPrune = await Task.detached(priority: .utility) { () -> Bool in
+        maintenanceTask?.cancel()
+        maintenanceGeneration &+= 1
+        let generation = maintenanceGeneration
+
+        maintenanceTask = Task { [weak self] in
+            let deletedCount = await Task.detached(priority: .utility) { () -> Int in
+                guard !Task.isCancelled else { return 0 }
                 let beforeCount = (try? db.totalClipCount()) ?? 0
                 var blobsToRemove: [String] = []
                 if effectiveDays > 0 {
@@ -177,12 +193,19 @@ final class AppState: ObservableObject {
                     storage.delete(relativePaths: blobsToRemove)
                 }
                 let afterCount = (try? db.totalClipCount()) ?? beforeCount
-                return afterCount != beforeCount || !blobsToRemove.isEmpty
+                return max(0, beforeCount - afterCount)
             }.value
 
-            guard let self, didPrune else { return }
-            self.reloadClips(preserveSelection: true)
-            self.refreshStats()
+            guard !Task.isCancelled, let self, self.maintenanceGeneration == generation else { return }
+            if deletedCount > 0 {
+                self.reloadClips(preserveSelection: true)
+                self.refreshStats()
+                if notifyUser {
+                    let msg = "已清理 \(deletedCount) 条历史记录"
+                    self.showToast(msg)
+                    self.onGlobalNotice?(msg)
+                }
+            }
         }
     }
 
@@ -190,6 +213,7 @@ final class AppState: ObservableObject {
         refreshAccessibilityPermission()
         isSearchFocused = false
         previewingItem = nil
+        renamingItem = nil
         if !searchQuery.isEmpty {
             searchQuery = ""
         }
@@ -205,11 +229,15 @@ final class AppState: ObservableObject {
 
     func reloadPinboards() {
         let db = database
-        Task { [weak self] in
+        pinboardTask?.cancel()
+        pinboardGeneration &+= 1
+        let generation = pinboardGeneration
+
+        pinboardTask = Task { [weak self] in
             let boards = await Task.detached(priority: .userInitiated) {
                 (try? db.fetchPinboards()) ?? []
             }.value
-            guard let self else { return }
+            guard !Task.isCancelled, let self, self.pinboardGeneration == generation else { return }
             if self.pinboards != boards {
                 self.pinboards = boards
             }
@@ -517,6 +545,36 @@ final class AppState: ObservableObject {
 
     func assignPinboard(clip: ClipItem, pinboardID: Int64?) {
         try? database.assignPinboard(clipID: clip.id, pinboardID: pinboardID)
+        if let pinboardID, let board = pinboards.first(where: { $0.id == pinboardID }) {
+            showToast("已固定到「\(board.name)」")
+        } else if pinboardID == nil {
+            showToast("已取消固定")
+        }
+        reloadClips(preserveSelection: true)
+    }
+
+    /// One-click star toggle: pins into default "常用收藏" (creating it automatically if needed), or unpins.
+    func toggleFavorite(clip: ClipItem) {
+        if clip.pinboardID != nil {
+            assignPinboard(clip: clip, pinboardID: nil)
+            return
+        }
+        if let board = try? database.ensureDefaultFavoritePinboard() {
+            pinboardTask?.cancel()
+            pinboardGeneration &+= 1
+            if !pinboards.contains(where: { $0.id == board.id }) {
+                pinboards.append(board)
+            }
+            try? database.assignPinboard(clipID: clip.id, pinboardID: board.id)
+            showToast("已收藏到「\(board.name)」")
+            reloadClips(preserveSelection: true)
+        }
+    }
+
+    func updateCustomTitle(clip: ClipItem, title: String?) {
+        try? database.updateCustomTitle(clipID: clip.id, customTitle: title)
+        let cleaned = title?.trimmingCharacters(in: .whitespacesAndNewlines)
+        showToast((cleaned?.isEmpty == false) ? "已保存备注标题" : "已清除备注标题")
         reloadClips(preserveSelection: true)
     }
 
@@ -524,14 +582,21 @@ final class AppState: ObservableObject {
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
         if let created = try? database.createPinboard(name: trimmed, colorHex: colorHex) {
-            reloadPinboards()
+            pinboardTask?.cancel()
+            pinboardGeneration &+= 1
+            pinboards.append(created)
             selectedTab = .pinboard(created.id)
         }
     }
 
     func deletePinboard(_ pinboard: Pinboard) {
         try? database.deletePinboard(id: pinboard.id)
-        reloadPinboards()
+        pinboardTask?.cancel()
+        pinboardGeneration &+= 1
+        pinboards.removeAll { $0.id == pinboard.id }
+        if case .pinboard(let id) = selectedTab, id == pinboard.id {
+            selectedTab = .all
+        }
         reloadClips(preserveSelection: false)
     }
 

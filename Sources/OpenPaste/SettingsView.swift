@@ -10,6 +10,8 @@ struct SettingsView: View {
     @State private var newBundleID = ""
     @State private var showClearUnpinnedConfirm = false
     @State private var showClearAllConfirm = false
+    @State private var pendingRetentionChange: (days: Int, maxCount: Int, affectedCount: Int)?
+    @State private var showRetentionConfirm = false
 
     var body: some View {
         TabView {
@@ -66,9 +68,10 @@ struct SettingsView: View {
                 }
             }
 
-            Section("粘贴行为") {
+            Section("粘贴与链接") {
                 Toggle("选中卡片后自动粘贴到原应用", isOn: $settings.autoPasteEnabled)
                 Toggle("默认以纯文本粘贴（去除富文本样式）", isOn: $settings.pasteAsPlainTextByDefault)
+                Toggle("自动获取链接网页标题与站点图标", isOn: $settings.fetchLinkMetadata)
                 Toggle("登录 macOS 时自动启动", isOn: $settings.launchAtLogin)
             }
 
@@ -100,9 +103,37 @@ struct SettingsView: View {
     }
 
     private var storageTab: some View {
-        Form {
+        let retentionDaysBinding = Binding<Int>(
+            get: { settings.retentionDays },
+            set: { newDays in
+                guard newDays != settings.retentionDays else { return }
+                let affected = appState.estimateAffectedCount(retentionDays: newDays, maxHistoryCount: settings.maxHistoryCount)
+                if affected > 0 {
+                    pendingRetentionChange = (days: newDays, maxCount: settings.maxHistoryCount, affectedCount: affected)
+                    showRetentionConfirm = true
+                } else {
+                    appState.applyRetentionPolicy(retentionDays: newDays, maxHistoryCount: settings.maxHistoryCount, notifyUser: false)
+                }
+            }
+        )
+
+        let maxHistoryBinding = Binding<Int>(
+            get: { settings.maxHistoryCount },
+            set: { newMax in
+                guard newMax != settings.maxHistoryCount else { return }
+                let affected = appState.estimateAffectedCount(retentionDays: settings.retentionDays, maxHistoryCount: newMax)
+                if affected > 0 {
+                    pendingRetentionChange = (days: settings.retentionDays, maxCount: newMax, affectedCount: affected)
+                    showRetentionConfirm = true
+                } else {
+                    appState.applyRetentionPolicy(retentionDays: settings.retentionDays, maxHistoryCount: newMax, notifyUser: false)
+                }
+            }
+        )
+
+        return Form {
             Section("容量与保留策略") {
-                Picker("历史保留时长（不含固定分组）", selection: $settings.retentionDays) {
+                Picker("历史保留时长（不含固定分组）", selection: retentionDaysBinding) {
                     Text("1 天").tag(1)
                     Text("7 天（1 周）").tag(7)
                     Text("14 天（2 周，默认）").tag(14)
@@ -112,7 +143,7 @@ struct SettingsView: View {
                     Text("永久保留").tag(0)
                 }
 
-                Picker("最大保留历史条数（不含固定分组）", selection: $settings.maxHistoryCount) {
+                Picker("最大保留历史条数（不含固定分组）", selection: maxHistoryBinding) {
                     Text("200 条").tag(200)
                     Text("500 条").tag(500)
                     Text("1,000 条").tag(1000)
@@ -152,6 +183,25 @@ struct SettingsView: View {
             }
         }
         .formStyle(.grouped)
+        .confirmationDialog(
+            "调整保留策略将立即清理 \(pendingRetentionChange?.affectedCount ?? 0) 条未固定历史，是否继续？",
+            isPresented: $showRetentionConfirm,
+            titleVisibility: .visible
+        ) {
+            Button("确认调整并清理", role: .destructive) {
+                if let pending = pendingRetentionChange {
+                    appState.applyRetentionPolicy(
+                        retentionDays: pending.days,
+                        maxHistoryCount: pending.maxCount,
+                        notifyUser: true
+                    )
+                }
+                pendingRetentionChange = nil
+            }
+            Button("取消", role: .cancel) {
+                pendingRetentionChange = nil
+            }
+        }
         .confirmationDialog("确定清空所有未固定历史记录吗？", isPresented: $showClearUnpinnedConfirm) {
             Button("清空未固定历史", role: .destructive) {
                 appState.clearHistory(keepPinned: true)

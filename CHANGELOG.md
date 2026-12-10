@@ -6,7 +6,25 @@
 
 ## 2026-12-10
 
-### Perf — 息屏节能、唤醒零重绘抖动与定时器合并优化
+### Feat & Fix — v1.1.0：苹果原生链接富预览、一键星标收藏、备注标题与 5 项安全加固
+
+- **苹果原生 `LinkPresentation` 链接富预览**（`LinkMetadataFetcher.swift`、`ClipboardMonitor.swift`、`ClipCardView.swift`、`SettingsStore.swift`）：
+  - 复制 `http/https` 链接时后台串行调用苹果官方 `LPMetadataProvider`（单并发、5 秒超时、自动跳过 `localhost` / `127.0.0.1`），提取网页标题与缩至 `64×64` PNG 的站点 Favicon 落盘存储，彻底避开并发内存尖峰与网页编码解析坑；
+  - 链接卡片展示站点图标 + 网页标题 + 截断 URL，右键新增「在浏览器中打开」，偏好设置新增「自动获取链接网页标题与站点图标」开关。
+- **一键星标收藏 & 自定义备注标题**（`DatabaseManager.swift`、`AppState.swift`、`ClipCardView.swift`、`DrawerView.swift`、`DrawerPanel.swift`）：
+  - GRDB 新增 `v2_link_metadata_and_custom_title` 无损迁移（`custom_title` / `link_title` / `link_favicon_blob`）；
+  - 卡片底栏新增星标按钮，点击一键收藏至「常用收藏」分组（首次使用自动创建，永久保留免清理）；
+  - 右键任意卡片支持「添加/修改备注标题…」，弹出内嵌磨砂输入框，备注名醒目展示在卡片顶栏且支持直接搜索。
+- **5 项审查加固修复**：
+  - `SettingsView.swift` & `DatabaseManager.swift`：调低保留时长或最大条数前先用 `countUnpinnedAffected` 预估受影响条数，若 `> 0` 则弹 `confirmationDialog` 明确提示「将立即清理 N 条未固定历史」确认后再执行，并弹出「已清理 N 条历史记录」反馈；维护任务新增 `maintenanceGeneration` 与取消守卫；
+  - `AppState.swift`：`reloadPinboards()` 增加 `pinboardGeneration` 代次守卫与旧任务取消，杜绝竞态冲掉新建分组；
+  - `ClipboardMonitor.swift`：`setPaused(true)` 暂停监听时直接停用轮询定时器，恢复时再重启并重置 `lastChangeCount`；
+  - `DatabaseManager.swift`：取消固定（`pinboardID == nil`）时刷新条目 `updated_at` 到当前时间，避免很旧的收藏取消固定后被立刻过期清理。
+- **回归测试**：核心自测扩展至 **10/10** 全部通过。
+
+---
+
+### Perf — 息屏节能、唤醒零重绘抖动与定时器合并优化 (`2ae2877`)
 
 - `Sources/OpenPasteCore/ClipboardMonitor.swift`：监听 `NSWorkspace.willSleepNotification` / `screensDidSleepNotification` 与唤醒通知，息屏/休眠期间自动停用剪贴板轮询定时器，亮屏时无缝恢复；定时器增加 `tolerance = 0.08` 配合系统节能合并唤醒。
 - `Sources/OpenPaste/AppState.swift`：

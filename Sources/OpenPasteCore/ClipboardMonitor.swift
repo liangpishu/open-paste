@@ -20,6 +20,7 @@ public final class ClipboardMonitor: @unchecked Sendable {
 
     public var onClipCaptured: ((ClipItem) -> Void)?
     public var onThumbnailUpdated: ((Int64, String) -> Void)?
+    public var onLinkMetadataUpdated: ((Int64) -> Void)?
     public var onClipSkipped: ((String) -> Void)?
 
     /// Standard pasteboard privacy & transient marker types (nspasteboard.org convention).
@@ -101,7 +102,8 @@ public final class ClipboardMonitor: @unchecked Sendable {
             let obs = nc.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
                 guard let self, self.isStarted, self.isSystemAsleep else { return }
                 self.isSystemAsleep = false
-                if self.timer == nil {
+                if !self.isPaused && self.timer == nil {
+                    self.lastChangeCount = self.pasteboard.changeCount
                     self.startPollingTimer()
                 }
             }
@@ -119,8 +121,13 @@ public final class ClipboardMonitor: @unchecked Sendable {
 
     public func setPaused(_ paused: Bool) {
         isPaused = paused
-        if !paused {
+        if paused {
+            stopPollingTimer()
+        } else {
             lastChangeCount = pasteboard.changeCount
+            if isStarted && !isSystemAsleep && timer == nil {
+                startPollingTimer()
+            }
         }
     }
 
@@ -545,6 +552,34 @@ public final class ClipboardMonitor: @unchecked Sendable {
 
         DispatchQueue.main.async { [weak self] in
             self?.onClipCaptured?(inserted)
+        }
+
+        if inserted.kind == .link && settings.fetchLinkMetadata {
+            fetchAndStoreLinkMetadata(urlString: plainText, clipID: inserted.id)
+        }
+    }
+
+    private func fetchAndStoreLinkMetadata(urlString: String, clipID: Int64) {
+        LinkMetadataFetcher.shared.fetch(urlString: urlString) { [weak self] metadata in
+            guard let self, let metadata else { return }
+            guard metadata.title != nil || metadata.faviconPNGData != nil else { return }
+            self.processingQueue.async {
+                var faviconBlob: String?
+                if let pngData = metadata.faviconPNGData {
+                    faviconBlob = try? self.blobStorage.saveData(pngData, ext: "png")
+                }
+                let oldFavicon = try? self.database.updateLinkMetadata(
+                    clipID: clipID,
+                    linkTitle: metadata.title,
+                    faviconBlob: faviconBlob
+                )
+                if let oldFavicon {
+                    self.blobStorage.delete(relativePaths: [oldFavicon])
+                }
+                DispatchQueue.main.async {
+                    self.onLinkMetadataUpdated?(clipID)
+                }
+            }
         }
     }
 

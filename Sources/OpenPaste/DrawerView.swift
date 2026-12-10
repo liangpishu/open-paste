@@ -82,6 +82,18 @@ struct DrawerView: View {
                 )
                 .transition(.opacity)
             }
+
+            if let renamingItem = appState.renamingItem {
+                RenameClipOverlay(
+                    item: renamingItem,
+                    onCancel: { appState.renamingItem = nil },
+                    onSave: { newTitle in
+                        appState.renamingItem = nil
+                        appState.updateCustomTitle(clip: renamingItem, title: newTitle)
+                    }
+                )
+                .transition(.opacity)
+            }
         }
         .clipShape(UnevenRoundedRectangle(topLeadingRadius: 18, bottomLeadingRadius: 0, bottomTrailingRadius: 0, topTrailingRadius: 18))
         .overlay(alignment: .top) {
@@ -390,6 +402,13 @@ struct DrawerView: View {
                                         },
                                         onAssignPinboard: { boardID in
                                             appState.assignPinboard(clip: item, pinboardID: boardID)
+                                        },
+                                        onToggleFavorite: {
+                                            appState.toggleFavorite(clip: item)
+                                        },
+                                        onRename: {
+                                            appState.selectedClipID = item.id
+                                            appState.renamingItem = item
                                         }
                                     )
                                     .equatable()
@@ -459,6 +478,85 @@ struct DrawerView: View {
             Text(label)
                 .font(.system(size: 10.5))
                 .foregroundStyle(.tertiary)
+        }
+    }
+}
+
+private struct RenameClipOverlay: View {
+    let item: ClipItem
+    let onCancel: () -> Void
+    let onSave: (String?) -> Void
+
+    @State private var draftTitle: String
+    @FocusState private var fieldFocused: Bool
+
+    init(item: ClipItem, onCancel: @escaping () -> Void, onSave: @escaping (String?) -> Void) {
+        self.item = item
+        self.onCancel = onCancel
+        self.onSave = onSave
+        _draftTitle = State(initialValue: item.customTitle ?? item.linkTitle ?? "")
+    }
+
+    var body: some View {
+        ZStack {
+            Color.black.opacity(0.32)
+                .ignoresSafeArea()
+                .onTapGesture { onCancel() }
+
+            VStack(alignment: .leading, spacing: 12) {
+                HStack {
+                    Label("备注标题", systemImage: "tag")
+                        .font(.system(size: 13.5, weight: .semibold))
+                    Spacer()
+                    Text(item.kind.displayName)
+                        .font(.system(size: 11))
+                        .foregroundStyle(.secondary)
+                }
+
+                TextField("例如：UAT 测试账号、接口文档、常用回复", text: $draftTitle)
+                    .textFieldStyle(.roundedBorder)
+                    .focused($fieldFocused)
+                    .onSubmit {
+                        onSave(draftTitle)
+                    }
+
+                Text("保存后可在搜索框直接按备注名搜索，留空则恢复默认标题。")
+                    .font(.system(size: 11))
+                    .foregroundStyle(.secondary)
+
+                HStack {
+                    if item.customTitle?.isEmpty == false {
+                        Button("清除备注", role: .destructive) {
+                            onSave(nil)
+                        }
+                        .controlSize(.small)
+                    }
+                    Spacer()
+                    Button("取消") {
+                        onCancel()
+                    }
+                    .controlSize(.small)
+                    Button("保存") {
+                        onSave(draftTitle)
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .controlSize(.small)
+                }
+            }
+            .padding(16)
+            .frame(width: 380)
+            .background(.regularMaterial)
+            .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    .strokeBorder(Color.white.opacity(0.18), lineWidth: 1)
+            )
+            .shadow(color: .black.opacity(0.32), radius: 20, y: 6)
+        }
+        .onAppear {
+            DispatchQueue.main.async {
+                fieldFocused = true
+            }
         }
     }
 }

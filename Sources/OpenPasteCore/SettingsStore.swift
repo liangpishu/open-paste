@@ -41,6 +41,11 @@ public final class SettingsStore: ObservableObject, @unchecked Sendable {
         didSet { defaults.set(pasteAsPlainTextByDefault, forKey: Keys.pasteAsPlainTextByDefault) }
     }
 
+    /// Automatically fetch webpage title & favicon via Apple's LinkPresentation when copying http/https URLs.
+    @Published public var fetchLinkMetadata: Bool {
+        didSet { defaults.set(fetchLinkMetadata, forKey: Keys.fetchLinkMetadata) }
+    }
+
     @Published public var ignoredBundleIDs: [String] {
         didSet { defaults.set(ignoredBundleIDs, forKey: Keys.ignoredBundleIDs) }
     }
@@ -59,6 +64,7 @@ public final class SettingsStore: ObservableObject, @unchecked Sendable {
         static let maxImageBytes = "openpaste.maxImageBytes"
         static let autoPasteEnabled = "openpaste.autoPasteEnabled"
         static let pasteAsPlainTextByDefault = "openpaste.pasteAsPlainTextByDefault"
+        static let fetchLinkMetadata = "openpaste.fetchLinkMetadata"
         static let ignoredBundleIDs = "openpaste.ignoredBundleIDs"
         static let launchAtLogin = "openpaste.launchAtLogin"
     }
@@ -87,6 +93,12 @@ public final class SettingsStore: ObservableObject, @unchecked Sendable {
         }
 
         self.pasteAsPlainTextByDefault = defaults.bool(forKey: Keys.pasteAsPlainTextByDefault)
+
+        if defaults.object(forKey: Keys.fetchLinkMetadata) != nil {
+            self.fetchLinkMetadata = defaults.bool(forKey: Keys.fetchLinkMetadata)
+        } else {
+            self.fetchLinkMetadata = true
+        }
 
         if let savedIgnored = defaults.stringArray(forKey: Keys.ignoredBundleIDs) {
             self.ignoredBundleIDs = savedIgnored

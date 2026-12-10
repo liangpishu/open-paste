@@ -138,6 +138,7 @@ final class DrawerWindowController {
         stopSmoothScroll()
         removeMonitors()
         appState?.previewingItem = nil
+        appState?.renamingItem = nil
 
         if immediately {
             // Immediately release Key Window back to the target app so synthetic ⌘V lands in its editor
@@ -223,7 +224,7 @@ final class DrawerWindowController {
     /// into fast, silky horizontal card scrolling while leaving native horizontal swipes untouched.
     private func handleLocalScrollWheel(_ event: NSEvent, appState: AppState) -> NSEvent? {
         guard let panel, event.window == panel else { return event }
-        guard appState.previewingItem == nil, !appState.isCreatingPinboard else { return event }
+        guard appState.previewingItem == nil, appState.renamingItem == nil, !appState.isCreatingPinboard else { return event }
 
         // Only redirect when pointer is inside the cards strip (below the 50pt top toolbar)
         if event.locationInWindow.y > panel.frame.height - 50 {
@@ -351,8 +352,12 @@ final class DrawerWindowController {
         let flags = event.modifierFlags.intersection([.command, .shift, .option, .control])
         let keyCode = Int(event.keyCode)
 
-        // Esc: close preview -> clear search -> close drawer
+        // Esc: close rename -> close preview -> clear search -> close drawer
         if keyCode == kVK_Escape {
+            if appState.renamingItem != nil {
+                appState.renamingItem = nil
+                return nil
+            }
             if appState.previewingItem != nil {
                 appState.previewingItem = nil
                 return nil
@@ -364,6 +369,26 @@ final class DrawerWindowController {
             }
             hide()
             return nil
+        }
+
+        // When the inline rename overlay is active, let all text typing & Enter submit pass to its TextField
+        if appState.renamingItem != nil {
+            if let textView = panel?.firstResponder as? NSTextView {
+                if flags == .command {
+                    switch keyCode {
+                    case kVK_ANSI_A: textView.selectAll(nil); return nil
+                    case kVK_ANSI_C: textView.copy(nil); return nil
+                    case kVK_ANSI_X: textView.cut(nil); return nil
+                    case kVK_ANSI_V: textView.paste(nil); return nil
+                    case kVK_ANSI_Z: textView.undoManager?.undo(); return nil
+                    default: break
+                    }
+                } else if flags == [.command, .shift], keyCode == kVK_ANSI_Z {
+                    textView.undoManager?.redo()
+                    return nil
+                }
+            }
+            return event
         }
 
         // If preview overlay is open, Space immediately closes it regardless of responder

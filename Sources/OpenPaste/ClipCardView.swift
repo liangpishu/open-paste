@@ -15,6 +15,8 @@ struct ClipCardView: View, Equatable {
     let onDelete: () -> Void
     let onPreview: () -> Void
     let onAssignPinboard: (Int64?) -> Void
+    let onToggleFavorite: () -> Void
+    let onRename: () -> Void
 
     static func == (lhs: ClipCardView, rhs: ClipCardView) -> Bool {
         lhs.item == rhs.item
@@ -28,12 +30,13 @@ struct ClipCardView: View, Equatable {
     @State private var isHovering = false
     @State private var lastTapDate: Date = .distantPast
     @State private var asyncThumbnail: NSImage?
+    @State private var asyncFavicon: NSImage?
     @State private var asyncRichText: NSAttributedString?
     @State private var asyncFileIcon: NSImage?
     @State private var asyncMissingFileCount: Int = 0
 
     private var assetTaskID: String {
-        "\(item.id)-\(item.thumbnailBlob ?? "")-\(colorScheme == .dark ? "d" : "l")"
+        "\(item.id)-\(item.thumbnailBlob ?? "")-\(item.linkFaviconBlob ?? "")-\(colorScheme == .dark ? "d" : "l")"
     }
 
     private var headerAccentHex: String { item.accentColorHex }
@@ -115,7 +118,21 @@ struct ClipCardView: View, Equatable {
             Button("仅复制到剪贴板") { onCopyOnly(false) }
             Button("预览完整内容 (Space)") { onPreview() }
 
+            if item.kind == .link,
+               let url = URL(string: blobStorage.loadFullPlainText(for: item).trimmingCharacters(in: .whitespacesAndNewlines)) {
+                Button("在浏览器中打开") {
+                    NSWorkspace.shared.open(url)
+                }
+            }
+
             Divider()
+
+            Button(item.pinboardID == nil ? "一键收藏到「常用收藏」" : "取消收藏") {
+                onToggleFavorite()
+            }
+            Button((item.customTitle?.isEmpty == false) ? "修改备注标题…" : "添加备注标题…") {
+                onRename()
+            }
 
             Menu("固定到分组") {
                 if item.pinboardID != nil {
@@ -159,14 +176,25 @@ struct ClipCardView: View, Equatable {
         HStack(spacing: 8) {
             VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: 5) {
-                    Text(item.kind.displayName)
-                        .font(.system(size: 13, weight: .semibold))
-                        .foregroundStyle(headerUsesDarkText ? Color.black.opacity(0.88) : Color.white)
-                    if let appName = item.sourceAppName, !appName.isEmpty {
-                        Text("· \(appName)")
-                            .font(.system(size: 11, weight: .medium))
-                            .foregroundStyle(headerUsesDarkText ? Color.black.opacity(0.62) : Color.white.opacity(0.82))
+                    if let customTitle = item.customTitle, !customTitle.isEmpty {
+                        Text(customTitle)
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundStyle(headerUsesDarkText ? Color.black.opacity(0.90) : Color.white)
                             .lineLimit(1)
+                        Text("· \(item.kind.displayName)")
+                            .font(.system(size: 10.5, weight: .medium))
+                            .foregroundStyle(headerUsesDarkText ? Color.black.opacity(0.60) : Color.white.opacity(0.80))
+                            .lineLimit(1)
+                    } else {
+                        Text(item.kind.displayName)
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundStyle(headerUsesDarkText ? Color.black.opacity(0.88) : Color.white)
+                        if let appName = item.sourceAppName, !appName.isEmpty {
+                            Text("· \(appName)")
+                                .font(.system(size: 11, weight: .medium))
+                                .foregroundStyle(headerUsesDarkText ? Color.black.opacity(0.62) : Color.white.opacity(0.82))
+                                .lineLimit(1)
+                        }
                     }
                 }
                 Text(item.relativeDateText(now: relativeNow))
@@ -334,14 +362,25 @@ struct ClipCardView: View, Equatable {
     }
 
     private var linkCardBody: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        let cachedFavicon = item.linkFaviconBlob.flatMap { blobStorage.cachedThumbnailIfLoaded(relativePath: $0) } ?? asyncFavicon
+
+        return VStack(alignment: .leading, spacing: 7) {
             if let host = item.linkHost {
                 HStack(spacing: 6) {
-                    Image(systemName: "globe")
-                        .font(.system(size: 11, weight: .semibold))
-                        .foregroundStyle(Color.accentColor)
+                    if let favicon = cachedFavicon {
+                        Image(nsImage: favicon)
+                            .resizable()
+                            .interpolation(.high)
+                            .aspectRatio(contentMode: .fit)
+                            .frame(width: 14, height: 14)
+                            .clipShape(RoundedRectangle(cornerRadius: 3, style: .continuous))
+                    } else {
+                        Image(systemName: "globe")
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundStyle(Color.accentColor)
+                    }
                     Text(host)
-                        .font(.system(size: 12, weight: .semibold))
+                        .font(.system(size: 11.5, weight: .semibold))
                         .foregroundStyle(.primary)
                         .lineLimit(1)
                 }
@@ -351,10 +390,21 @@ struct ClipCardView: View, Equatable {
                 .clipShape(Capsule())
             }
 
+            if let linkTitle = item.linkTitle, !linkTitle.isEmpty {
+                Text(linkTitle)
+                    .font(.system(size: 12.8, weight: .semibold))
+                    .foregroundStyle(.primary)
+                    .lineSpacing(2)
+                    .lineLimit(3)
+                    .multilineTextAlignment(.leading)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+
             Text(item.previewText)
-                .font(.system(size: 12))
-                .foregroundStyle(Color.accentColor)
-                .lineLimit(6)
+                .font(.system(size: (item.linkTitle?.isEmpty == false) ? 11 : 12))
+                .foregroundStyle((item.linkTitle?.isEmpty == false) ? Color.secondary : Color.accentColor)
+                .lineLimit((item.linkTitle?.isEmpty == false) ? 2 : 6)
+                .truncationMode(.middle)
                 .multilineTextAlignment(.leading)
                 .frame(maxWidth: .infinity, alignment: .leading)
 
@@ -447,6 +497,18 @@ struct ClipCardView: View, Equatable {
                 isDarkMode: isDark
             )
 
+        case .link:
+            guard let faviconPath = currentItem.linkFaviconBlob else { return }
+            if let cached = storage.cachedThumbnailIfLoaded(relativePath: faviconPath) {
+                asyncFavicon = cached
+                return
+            }
+            let decoded = await Task.detached(priority: .userInitiated) {
+                storage.loadCachedThumbnail(relativePath: faviconPath)
+            }.value
+            guard !Task.isCancelled else { return }
+            asyncFavicon = decoded
+
         default:
             break
         }
@@ -496,6 +558,19 @@ struct ClipCardView: View, Equatable {
                 .lineLimit(1)
 
             Spacer(minLength: 4)
+
+            if item.pinboardID != nil || isHovering {
+                Button {
+                    onToggleFavorite()
+                } label: {
+                    Image(systemName: item.pinboardID != nil ? "star.fill" : "star")
+                        .font(.system(size: 10.5))
+                        .foregroundStyle(item.pinboardID != nil ? Color.orange : Color.secondary)
+                }
+                .buttonStyle(.plain)
+                .help(item.pinboardID != nil ? "取消收藏" : "一键收藏到「常用收藏」")
+                .padding(.trailing, 2)
+            }
 
             if isHovering {
                 Button {
