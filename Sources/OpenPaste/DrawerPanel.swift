@@ -9,6 +9,61 @@ final class FirstMouseHostingView<Content: View>: NSHostingView<Content> {
     }
 }
 
+/// Top-rounded frosted glass container serving as the panel's direct contentView.
+/// Using AppKit's `maskImage` cleanly clips both the behind-window vibrancy surface and window shadow
+/// to the exact top-only rounded shape so zero rectangular corner artifacts appear on light backgrounds.
+final class TopRoundedVisualEffectView: NSVisualEffectView {
+    init(frame frameRect: NSRect, topCornerRadius: CGFloat) {
+        super.init(frame: frameRect)
+        material = .hudWindow
+        blendingMode = .behindWindow
+        state = .active
+        maskImage = Self.makeTopRoundedMaskImage(radius: topCornerRadius)
+    }
+
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool {
+        true
+    }
+
+    private static func makeTopRoundedMaskImage(radius: CGFloat) -> NSImage {
+        let side = radius * 2 + 4
+        let size = NSSize(width: side, height: side)
+        let image = NSImage(size: size, flipped: false) { rect in
+            // In non-flipped AppKit coordinates, (0, 0) is bottom-left (sharp) and (w, h) is top-right (rounded).
+            let path = NSBezierPath()
+            path.move(to: NSPoint(x: 0, y: 0))
+            path.line(to: NSPoint(x: 0, y: rect.height - radius))
+            path.appendArc(
+                withCenter: NSPoint(x: radius, y: rect.height - radius),
+                radius: radius,
+                startAngle: 180,
+                endAngle: 90,
+                clockwise: true
+            )
+            path.line(to: NSPoint(x: rect.width - radius, y: rect.height))
+            path.appendArc(
+                withCenter: NSPoint(x: rect.width - radius, y: rect.height - radius),
+                radius: radius,
+                startAngle: 90,
+                endAngle: 0,
+                clockwise: true
+            )
+            path.line(to: NSPoint(x: rect.width, y: 0))
+            path.close()
+            NSColor.black.setFill()
+            path.fill()
+            return true
+        }
+        image.capInsets = NSEdgeInsets(top: radius, left: radius, bottom: 2, right: radius)
+        image.resizingMode = .stretch
+        return image
+    }
+}
+
 /// Borderless, non-activating panel that slides up from the bottom of the active screen
 /// (including over full-screen Spaces) without stealing activation from the frontmost app.
 final class NonActivatingDrawerPanel: NSPanel {
@@ -18,7 +73,7 @@ final class NonActivatingDrawerPanel: NSPanel {
     init(contentRect: NSRect) {
         super.init(
             contentRect: contentRect,
-            styleMask: [.borderless, .nonactivatingPanel, .fullSizeContentView],
+            styleMask: [.borderless, .nonactivatingPanel],
             backing: .buffered,
             defer: false
         )
@@ -97,10 +152,21 @@ final class DrawerWindowController {
                 onScrollToFirst: { [weak self] in self?.scrollCardsToStart(animated: true) },
                 onBlurSearch: { [weak self] in self?.resignSearchFocus() }
             )
+            let container = TopRoundedVisualEffectView(
+                frame: NSRect(origin: .zero, size: targetRect.size),
+                topCornerRadius: 18
+            )
+            container.autoresizingMask = [.width, .height]
+
             let hosting = FirstMouseHostingView(rootView: rootView)
-            hosting.frame = NSRect(origin: .zero, size: targetRect.size)
+            hosting.frame = container.bounds
             hosting.autoresizingMask = [.width, .height]
-            newPanel.contentView = hosting
+            hosting.wantsLayer = true
+            hosting.layer?.backgroundColor = NSColor.clear.cgColor
+            container.addSubview(hosting)
+
+            newPanel.contentView = container
+            newPanel.invalidateShadow()
             self.panel = newPanel
         }
 
@@ -108,6 +174,7 @@ final class DrawerWindowController {
         // Always start at the newest (first) card when reopening the drawer
         scrollCardsToStart(animated: false)
         panel.setFrame(startRect, display: false)
+        panel.invalidateShadow()
         panel.alphaValue = 0.0
         // orderFrontRegardless + makeKey keeps the frontmost app active while letting the panel receive keys
         panel.orderFrontRegardless()
@@ -140,6 +207,7 @@ final class DrawerWindowController {
         appState?.previewingItem = nil
         appState?.renamingItem = nil
         appState?.deletingPinboard = nil
+        appState?.isCreatingPinboard = false
 
         if immediately {
             // Immediately release Key Window back to the target app so synthetic ⌘V lands in its editor
@@ -347,8 +415,49 @@ final class DrawerWindowController {
         return candidates.max(by: { ($0.documentView?.frame.width ?? 0) < ($1.documentView?.frame.width ?? 0) })
     }
 
+    private func handleStandardTextEditShortcut(
+        textView: NSTextView,
+        flags: NSEvent.ModifierFlags,
+        keyCode: Int
+    ) -> Bool {
+        if flags == .command {
+            switch keyCode {
+            case kVK_ANSI_A: textView.selectAll(nil); return true
+            case kVK_ANSI_C: textView.copy(nil); return true
+            case kVK_ANSI_X: textView.cut(nil); return true
+            case kVK_ANSI_V: textView.paste(nil); return true
+            case kVK_ANSI_Z: textView.undoManager?.undo(); return true
+            default: return false
+            }
+        }
+        if flags == [.command, .shift], keyCode == kVK_ANSI_Z {
+            textView.undoManager?.redo()
+            return true
+        }
+        return false
+    }
+
+    private func handleQuickPasteShortcut(
+        flags: NSEvent.ModifierFlags,
+        keyCode: Int,
+        appState: AppState
+    ) -> Bool {
+        guard flags == .command || flags == [.command, .shift] else { return false }
+        let numberKeyCodes = [
+            kVK_ANSI_1, kVK_ANSI_2, kVK_ANSI_3,
+            kVK_ANSI_4, kVK_ANSI_5, kVK_ANSI_6,
+            kVK_ANSI_7, kVK_ANSI_8, kVK_ANSI_9
+        ]
+        guard let index = numberKeyCodes.firstIndex(of: keyCode) else { return false }
+        let plainOnly = flags.contains(.shift)
+        appState.pasteItem(at: index, plainTextOnly: plainOnly) { [weak self] in
+            self?.hide(immediately: true)
+        }
+        return true
+    }
+
     private func handleLocalKeyDown(_ event: NSEvent, appState: AppState) -> NSEvent? {
-        // Don't hijack keys when user is typing in the "New Pinboard" alert/sheet or Settings window
+        // 1. Never hijack keys directed at other windows (Settings, alerts, popovers)
         if event.window != panel {
             return event
         }
@@ -356,10 +465,20 @@ final class DrawerWindowController {
         let flags = event.modifierFlags.intersection([.command, .shift, .option, .control])
         let keyCode = Int(event.keyCode)
 
-        // Esc: close delete confirm -> close rename -> close preview -> clear search -> close drawer
+        // 2. Respect active IME composition (e.g. Chinese Pinyin / Japanese / Korean):
+        //    never steal Space, Enter, Esc, Arrows, or Backspace while marked text is active.
+        if let textView = panel?.firstResponder as? NSTextView, textView.hasMarkedText() {
+            return event
+        }
+
+        // 3. Esc: close active modal overlay -> clear search -> close drawer
         if keyCode == kVK_Escape {
             if appState.deletingPinboard != nil {
                 appState.deletingPinboard = nil
+                return nil
+            }
+            if appState.isCreatingPinboard {
+                appState.isCreatingPinboard = false
                 return nil
             }
             if appState.renamingItem != nil {
@@ -379,116 +498,74 @@ final class DrawerWindowController {
             return nil
         }
 
-        // Modal guard while delete-pinboard confirmation overlay is visible (prevent accidental Enter/Delete/Paste)
+        // 4. Delete-pinboard confirmation overlay is strictly modal (block all other keys)
         if appState.deletingPinboard != nil {
             return nil
         }
 
-        // When the inline rename overlay is active, let all text typing & Enter submit pass to its TextField
-        if appState.renamingItem != nil {
-            if let textView = panel?.firstResponder as? NSTextView {
-                if flags == .command {
-                    switch keyCode {
-                    case kVK_ANSI_A: textView.selectAll(nil); return nil
-                    case kVK_ANSI_C: textView.copy(nil); return nil
-                    case kVK_ANSI_X: textView.cut(nil); return nil
-                    case kVK_ANSI_V: textView.paste(nil); return nil
-                    case kVK_ANSI_Z: textView.undoManager?.undo(); return nil
-                    default: break
-                    }
-                } else if flags == [.command, .shift], keyCode == kVK_ANSI_Z {
-                    textView.undoManager?.redo()
-                    return nil
-                }
+        // 5. Inline text-input modal overlays (Create Pinboard / Rename Clip):
+        //    only route Cmd+A/C/X/V/Z to the active TextView; pass ALL other keys (Space, Enter,
+        //    Arrows, Backspace, Cmd+Backspace, Cmd+1-9, Cmd+F, letters) untouched to the TextField!
+        if appState.isCreatingPinboard || appState.renamingItem != nil {
+            if let textView = panel?.firstResponder as? NSTextView,
+               handleStandardTextEditShortcut(textView: textView, flags: flags, keyCode: keyCode) {
+                return nil
             }
             return event
         }
 
-        // If preview overlay is open, Space immediately closes it regardless of responder
-        if flags.isEmpty && keyCode == kVK_Space && appState.previewingItem != nil {
-            appState.previewingItem = nil
-            return nil
-        }
-
-        // ⌘← or Home: jump smoothly back to the first (newest) clip
-        if (flags == .command && keyCode == kVK_LeftArrow) || (flags.isEmpty && keyCode == kVK_Home) {
-            if !(panel?.firstResponder is NSTextView) || keyCode == kVK_Home {
-                appState.jumpToFirst()
-                scrollCardsToStart(animated: true)
+        // 6. Quick Preview overlay is active:
+        //    Space closes; Enter / ⇧Enter pastes previewed item; ⌘C/⌘A copy selectable preview text; block stray shortcuts.
+        if let previewItem = appState.previewingItem {
+            if flags.isEmpty && keyCode == kVK_Space {
+                appState.previewingItem = nil
                 return nil
             }
-        }
-
-        // ⌘F: focus search field
-        if flags == .command && keyCode == kVK_ANSI_F {
-            appState.isSearchFocused = true
-            return nil
-        }
-
-        // ⌘1 .. ⌘9: instant paste 1st..9th visible card
-        if flags == .command || flags == [.command, .shift] {
-            let numberKeyCodes = [
-                kVK_ANSI_1, kVK_ANSI_2, kVK_ANSI_3,
-                kVK_ANSI_4, kVK_ANSI_5, kVK_ANSI_6,
-                kVK_ANSI_7, kVK_ANSI_8, kVK_ANSI_9
-            ]
-            if let index = numberKeyCodes.firstIndex(of: keyCode) {
+            if keyCode == kVK_Return || keyCode == kVK_ANSI_KeypadEnter {
                 let plainOnly = flags.contains(.shift)
-                appState.pasteItem(at: index, plainTextOnly: plainOnly) { [weak self] in
+                appState.previewingItem = nil
+                appState.pasteItem(previewItem, plainTextOnly: plainOnly) { [weak self] in
                     self?.hide(immediately: true)
                 }
                 return nil
             }
-        }
-
-        // ⌘⌫: delete selected card even while search field is focused
-        if flags == .command && (keyCode == kVK_Delete || keyCode == kVK_ForwardDelete) {
-            appState.deleteSelectedClip()
-            return nil
-        }
-
-        // Enter / ⇧Enter: paste selected card immediately (works even when search box is focused!)
-        if keyCode == kVK_Return || keyCode == kVK_ANSI_KeypadEnter {
-            if appState.isCreatingPinboard {
+            if flags == .command && (keyCode == kVK_ANSI_C || keyCode == kVK_ANSI_A) {
                 return event
             }
-            let plainOnly = flags.contains(.shift)
-            appState.pasteSelectedClip(plainTextOnly: plainOnly) { [weak self] in
-                self?.hide(immediately: true)
-            }
             return nil
         }
 
-        // If user is actively editing the search bar, let standard text keys pass through,
-        // and explicitly route Cmd+A/C/X/V/Z because non-activating panels bypass NSApp.mainMenu.
+        // 7. Search bar focused: preserve native text editing (including ⌘⌫ and ⌘← when non-empty)
+        //    while keeping Paste-style fast Enter / ⌘1–9 paste.
         if let textView = panel?.firstResponder as? NSTextView {
-            if flags == .command {
-                switch keyCode {
-                case kVK_ANSI_A:
-                    textView.selectAll(nil)
-                    return nil
-                case kVK_ANSI_C:
-                    textView.copy(nil)
-                    return nil
-                case kVK_ANSI_X:
-                    textView.cut(nil)
-                    return nil
-                case kVK_ANSI_V:
-                    textView.paste(nil)
-                    return nil
-                case kVK_ANSI_Z:
-                    textView.undoManager?.undo()
-                    return nil
-                default:
-                    break
-                }
-            } else if flags == [.command, .shift], keyCode == kVK_ANSI_Z {
-                textView.undoManager?.redo()
+            if handleStandardTextEditShortcut(textView: textView, flags: flags, keyCode: keyCode) {
                 return nil
             }
-
+            if flags == .command && keyCode == kVK_ANSI_F {
+                return nil
+            }
+            if handleQuickPasteShortcut(flags: flags, keyCode: keyCode, appState: appState) {
+                return nil
+            }
+            if keyCode == kVK_Return || keyCode == kVK_ANSI_KeypadEnter {
+                let plainOnly = flags.contains(.shift)
+                appState.pasteSelectedClip(plainTextOnly: plainOnly) { [weak self] in
+                    self?.hide(immediately: true)
+                }
+                return nil
+            }
             if keyCode == kVK_DownArrow || keyCode == kVK_Tab {
                 resignSearchFocus()
+                return nil
+            }
+            if (flags.isEmpty && keyCode == kVK_Home)
+                || (flags == .command && keyCode == kVK_LeftArrow && appState.searchQuery.isEmpty) {
+                appState.jumpToFirst()
+                scrollCardsToStart(animated: true)
+                return nil
+            }
+            if flags == .command && (keyCode == kVK_Delete || keyCode == kVK_ForwardDelete) && appState.searchQuery.isEmpty {
+                appState.deleteSelectedClip()
                 return nil
             }
             if flags.isEmpty && keyCode == kVK_Space && appState.searchQuery.isEmpty {
@@ -496,18 +573,42 @@ final class DrawerWindowController {
                 appState.togglePreviewForSelected()
                 return nil
             }
-            if keyCode == kVK_LeftArrow && appState.searchQuery.isEmpty {
+            if flags.isEmpty && keyCode == kVK_LeftArrow && appState.searchQuery.isEmpty {
                 appState.selectPrevious()
                 return nil
             }
-            if keyCode == kVK_RightArrow && appState.searchQuery.isEmpty {
+            if flags.isEmpty && keyCode == kVK_RightArrow && appState.searchQuery.isEmpty {
                 appState.selectNext()
                 return nil
             }
             return event
         }
 
-        // Card navigation mode (default when drawer opens)
+        // 8. Default card navigation mode
+        if (flags == .command && keyCode == kVK_LeftArrow) || (flags.isEmpty && keyCode == kVK_Home) {
+            appState.jumpToFirst()
+            scrollCardsToStart(animated: true)
+            return nil
+        }
+        if flags == .command && keyCode == kVK_ANSI_F {
+            appState.isSearchFocused = true
+            return nil
+        }
+        if handleQuickPasteShortcut(flags: flags, keyCode: keyCode, appState: appState) {
+            return nil
+        }
+        if flags == .command && (keyCode == kVK_Delete || keyCode == kVK_ForwardDelete) {
+            appState.deleteSelectedClip()
+            return nil
+        }
+        if keyCode == kVK_Return || keyCode == kVK_ANSI_KeypadEnter {
+            let plainOnly = flags.contains(.shift)
+            appState.pasteSelectedClip(plainTextOnly: plainOnly) { [weak self] in
+                self?.hide(immediately: true)
+            }
+            return nil
+        }
+
         switch keyCode {
         case kVK_LeftArrow:
             appState.selectPrevious()

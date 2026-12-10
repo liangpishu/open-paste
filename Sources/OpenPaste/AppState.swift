@@ -221,6 +221,7 @@ final class AppState: ObservableObject {
         previewingItem = nil
         renamingItem = nil
         deletingPinboard = nil
+        isCreatingPinboard = false
         if !searchQuery.isEmpty {
             searchQuery = ""
         }

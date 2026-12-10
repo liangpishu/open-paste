@@ -2,24 +2,6 @@ import AppKit
 import OpenPasteCore
 import SwiftUI
 
-struct VisualEffectBlur: NSViewRepresentable {
-    let material: NSVisualEffectView.Material
-    let blendingMode: NSVisualEffectView.BlendingMode
-
-    func makeNSView(context: Context) -> NSVisualEffectView {
-        let view = NSVisualEffectView()
-        view.material = material
-        view.blendingMode = blendingMode
-        view.state = .active
-        return view
-    }
-
-    func updateNSView(_ nsView: NSVisualEffectView, context: Context) {
-        nsView.material = material
-        nsView.blendingMode = blendingMode
-    }
-}
-
 struct DrawerView: View {
     @ObservedObject var appState: AppState
     let onDismiss: () -> Void
@@ -28,8 +10,6 @@ struct DrawerView: View {
     let onBlurSearch: () -> Void
 
     @FocusState private var searchFieldFocused: Bool
-    @State private var newPinboardName = ""
-    @State private var newPinboardColor = "#3B82F6"
     @State private var clockNow = Date()
     @Environment(\.colorScheme) private var colorScheme
 
@@ -37,15 +17,22 @@ struct DrawerView: View {
         "#3B82F6", "#10B981", "#F59E0B", "#EC4899", "#8B5CF6", "#EF4444"
     ]
 
+    /// Matches `TopRoundedVisualEffectView`'s exact 18pt top circular arc mask so SwiftUI and AppKit align subpixel-for-subpixel.
+    private var drawerShape: UnevenRoundedRectangle {
+        UnevenRoundedRectangle(
+            topLeadingRadius: 18,
+            bottomLeadingRadius: 0,
+            bottomTrailingRadius: 0,
+            topTrailingRadius: 18,
+            style: .circular
+        )
+    }
+
     var body: some View {
         ZStack {
-            // Paste-style frosted glass drawer backdrop
-            VisualEffectBlur(material: .hudWindow, blendingMode: .behindWindow)
-                .overlay(
-                    colorScheme == .dark
-                        ? Color.black.opacity(0.28)
-                        : Color.white.opacity(0.22)
-                )
+            // Subtle adaptive tint over the panel's AppKit TopRoundedVisualEffectView backdrop
+            (colorScheme == .dark ? Color.black.opacity(0.24) : Color.white.opacity(0.22))
+                .allowsHitTesting(false)
 
             VStack(spacing: 0) {
                 topBar
@@ -95,6 +82,18 @@ struct DrawerView: View {
                 .transition(.opacity)
             }
 
+            if appState.isCreatingPinboard {
+                CreatePinboardOverlay(
+                    colorPresets: pinboardColorPresets,
+                    onCancel: { appState.isCreatingPinboard = false },
+                    onCreate: { name, colorHex in
+                        appState.isCreatingPinboard = false
+                        appState.createPinboard(name: name, colorHex: colorHex)
+                    }
+                )
+                .transition(.opacity)
+            }
+
             if let pendingDelete = appState.deletingPinboard {
                 ConfirmDeletePinboardOverlay(
                     board: pendingDelete.board,
@@ -106,12 +105,27 @@ struct DrawerView: View {
                 .transition(.opacity)
             }
         }
-        .clipShape(UnevenRoundedRectangle(topLeadingRadius: 18, bottomLeadingRadius: 0, bottomTrailingRadius: 0, topTrailingRadius: 18))
-        .overlay(alignment: .top) {
-            Rectangle()
-                .fill(colorScheme == .dark ? Color.white.opacity(0.16) : Color.black.opacity(0.10))
-                .frame(height: 0.8)
+        // Subtle curved top-only highlight that follows the 18pt top corners and stays cleanly inside the clipped shape
+        .overlay {
+            drawerShape
+                .strokeBorder(
+                    colorScheme == .dark ? Color.white.opacity(0.16) : Color.black.opacity(0.08),
+                    lineWidth: 0.8
+                )
+                .mask(
+                    VStack(spacing: 0) {
+                        LinearGradient(
+                            colors: [.white, .white, .clear],
+                            startPoint: .top,
+                            endPoint: .bottom
+                        )
+                        .frame(height: 24)
+                        Spacer(minLength: 0)
+                    }
+                )
+                .allowsHitTesting(false)
         }
+        .clipShape(drawerShape)
         .onChange(of: appState.isSearchFocused) { _, focused in
             searchFieldFocused = focused
         }
@@ -197,7 +211,10 @@ struct DrawerView: View {
                     }
 
                     Button {
-                        newPinboardName = ""
+                        onBlurSearch()
+                        appState.previewingItem = nil
+                        appState.renamingItem = nil
+                        appState.deletingPinboard = nil
                         appState.isCreatingPinboard = true
                     } label: {
                         Image(systemName: "plus")
@@ -209,9 +226,6 @@ struct DrawerView: View {
                     }
                     .buttonStyle(.plain)
                     .help("新建 Pinboard 分组")
-                    .popover(isPresented: $appState.isCreatingPinboard, arrowEdge: .bottom) {
-                        newPinboardPopover
-                    }
                 }
             }
 
@@ -313,50 +327,6 @@ struct DrawerView: View {
             )
         }
         .buttonStyle(.plain)
-    }
-
-    private var newPinboardPopover: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Text("新建固定分组")
-                .font(.system(size: 13, weight: .semibold))
-            TextField("例如：常用代码、邮箱模板", text: $newPinboardName)
-                .textFieldStyle(.roundedBorder)
-                .frame(width: 210)
-                .onSubmit {
-                    submitNewPinboard()
-                }
-            HStack(spacing: 8) {
-                ForEach(pinboardColorPresets, id: \.self) { hex in
-                    let color = AppColorExtractor.nsColor(fromHex: hex).map { Color(nsColor: $0) } ?? .blue
-                    Circle()
-                        .fill(color)
-                        .frame(width: 18, height: 18)
-                        .overlay(
-                            Circle()
-                                .strokeBorder(Color.white, lineWidth: newPinboardColor == hex ? 2 : 0)
-                        )
-                        .onTapGesture { newPinboardColor = hex }
-                }
-            }
-            HStack {
-                Spacer()
-                Button("取消") {
-                    appState.isCreatingPinboard = false
-                }
-                Button("创建") {
-                    submitNewPinboard()
-                }
-                .buttonStyle(.borderedProminent)
-                .disabled(newPinboardName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-            }
-        }
-        .padding(14)
-    }
-
-    private func submitNewPinboard() {
-        appState.createPinboard(name: newPinboardName, colorHex: newPinboardColor)
-        appState.isCreatingPinboard = false
-        newPinboardName = ""
     }
 
     // MARK: - Horizontal Cards Strip
@@ -567,6 +537,94 @@ private struct RenameClipOverlay: View {
             }
             .padding(16)
             .frame(width: 380)
+            .background(.regularMaterial)
+            .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    .strokeBorder(Color.white.opacity(0.18), lineWidth: 1)
+            )
+            .shadow(color: .black.opacity(0.32), radius: 20, y: 6)
+        }
+        .onAppear {
+            DispatchQueue.main.async {
+                fieldFocused = true
+            }
+        }
+    }
+}
+
+private struct CreatePinboardOverlay: View {
+    let colorPresets: [String]
+    let onCancel: () -> Void
+    let onCreate: (String, String) -> Void
+
+    @State private var name: String = ""
+    @State private var selectedColor: String
+    @FocusState private var fieldFocused: Bool
+
+    init(colorPresets: [String], onCancel: @escaping () -> Void, onCreate: @escaping (String, String) -> Void) {
+        self.colorPresets = colorPresets
+        self.onCancel = onCancel
+        self.onCreate = onCreate
+        _selectedColor = State(initialValue: colorPresets.first ?? "#3B82F6")
+    }
+
+    private var trimmedName: String {
+        name.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    var body: some View {
+        ZStack {
+            Color.black.opacity(0.32)
+                .ignoresSafeArea()
+                .onTapGesture { onCancel() }
+
+            VStack(alignment: .leading, spacing: 12) {
+                Label("新建固定分组", systemImage: "folder.badge.plus")
+                    .font(.system(size: 13.5, weight: .semibold))
+
+                TextField("例如：常用代码、测试账号、邮箱模板", text: $name)
+                    .textFieldStyle(.roundedBorder)
+                    .focused($fieldFocused)
+                    .onSubmit {
+                        guard !trimmedName.isEmpty else { return }
+                        onCreate(trimmedName, selectedColor)
+                    }
+
+                HStack(spacing: 9) {
+                    Text("标签颜色")
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(.secondary)
+                    ForEach(colorPresets, id: \.self) { hex in
+                        let color = AppColorExtractor.nsColor(fromHex: hex).map { Color(nsColor: $0) } ?? .blue
+                        Circle()
+                            .fill(color)
+                            .frame(width: 18, height: 18)
+                            .overlay(
+                                Circle()
+                                    .strokeBorder(Color.white, lineWidth: selectedColor == hex ? 2.2 : 0)
+                            )
+                            .onTapGesture { selectedColor = hex }
+                    }
+                }
+
+                HStack {
+                    Spacer()
+                    Button("取消") {
+                        onCancel()
+                    }
+                    .controlSize(.small)
+                    Button("创建") {
+                        guard !trimmedName.isEmpty else { return }
+                        onCreate(trimmedName, selectedColor)
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .controlSize(.small)
+                    .disabled(trimmedName.isEmpty)
+                }
+            }
+            .padding(16)
+            .frame(width: 360)
             .background(.regularMaterial)
             .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
             .overlay(
