@@ -9,6 +9,11 @@ enum DrawerTab: Hashable {
     case pinboard(Int64)
 }
 
+struct PendingPinboardDeletion: Equatable {
+    let board: Pinboard
+    let clipCount: Int
+}
+
 @MainActor
 final class AppState: ObservableObject {
     let database: DatabaseManager
@@ -26,6 +31,7 @@ final class AppState: ObservableObject {
     @Published var isSearchFocused: Bool = false
     @Published var previewingItem: ClipItem?
     @Published var renamingItem: ClipItem?
+    @Published var deletingPinboard: PendingPinboardDeletion?
     @Published var isCreatingPinboard: Bool = false
     @Published var toastMessage: String?
     @Published var scrollToFirstToken: Int = 0
@@ -214,6 +220,7 @@ final class AppState: ObservableObject {
         isSearchFocused = false
         previewingItem = nil
         renamingItem = nil
+        deletingPinboard = nil
         if !searchQuery.isEmpty {
             searchQuery = ""
         }
@@ -589,7 +596,13 @@ final class AppState: ObservableObject {
         }
     }
 
+    func requestDeletePinboard(_ pinboard: Pinboard) {
+        let count = (try? database.countClips(pinboardID: pinboard.id)) ?? 0
+        deletingPinboard = PendingPinboardDeletion(board: pinboard, clipCount: count)
+    }
+
     func deletePinboard(_ pinboard: Pinboard) {
+        deletingPinboard = nil
         try? database.deletePinboard(id: pinboard.id)
         pinboardTask?.cancel()
         pinboardGeneration &+= 1
@@ -598,6 +611,17 @@ final class AppState: ObservableObject {
             selectedTab = .all
         }
         reloadClips(preserveSelection: false)
+        showToast("已删除分组「\(pinboard.name)」")
+    }
+
+    func refreshLinkPreview(for item: ClipItem) {
+        guard item.kind == .link else { return }
+        showToast("正在刷新链接预览…")
+        monitor.refreshLinkMetadata(for: item) { [weak self] succeeded in
+            Task { @MainActor in
+                self?.showToast(succeeded ? "已更新链接预览" : "未能获取到网页标题或图标")
+            }
+        }
     }
 
     func togglePauseMonitoring() {

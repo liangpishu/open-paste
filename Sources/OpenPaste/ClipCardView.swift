@@ -17,6 +17,7 @@ struct ClipCardView: View, Equatable {
     let onAssignPinboard: (Int64?) -> Void
     let onToggleFavorite: () -> Void
     let onRename: () -> Void
+    let onRefreshLink: () -> Void
 
     static func == (lhs: ClipCardView, rhs: ClipCardView) -> Bool {
         lhs.item == rhs.item
@@ -61,6 +62,13 @@ struct ClipCardView: View, Equatable {
     private var pinnedBoard: Pinboard? {
         guard let pid = item.pinboardID else { return nil }
         return pinboards.first(where: { $0.id == pid })
+    }
+
+    private var unpinActionTitle: String {
+        if let board = pinnedBoard {
+            return "取消固定（\(board.name)）"
+        }
+        return "取消固定"
     }
 
     var body: some View {
@@ -118,16 +126,20 @@ struct ClipCardView: View, Equatable {
             Button("仅复制到剪贴板") { onCopyOnly(false) }
             Button("预览完整内容 (Space)") { onPreview() }
 
-            if item.kind == .link,
-               let url = URL(string: blobStorage.loadFullPlainText(for: item).trimmingCharacters(in: .whitespacesAndNewlines)) {
-                Button("在浏览器中打开") {
-                    NSWorkspace.shared.open(url)
+            if item.kind == .link {
+                if let url = URL(string: blobStorage.loadFullPlainText(for: item).trimmingCharacters(in: .whitespacesAndNewlines)) {
+                    Button("在浏览器中打开") {
+                        NSWorkspace.shared.open(url)
+                    }
+                }
+                Button("刷新链接预览") {
+                    onRefreshLink()
                 }
             }
 
             Divider()
 
-            Button(item.pinboardID == nil ? "一键收藏到「常用收藏」" : "取消收藏") {
+            Button(item.pinboardID == nil ? "一键收藏到「常用收藏」" : unpinActionTitle) {
                 onToggleFavorite()
             }
             Button((item.customTitle?.isEmpty == false) ? "修改备注标题…" : "添加备注标题…") {
@@ -568,7 +580,7 @@ struct ClipCardView: View, Equatable {
                         .foregroundStyle(item.pinboardID != nil ? Color.orange : Color.secondary)
                 }
                 .buttonStyle(.plain)
-                .help(item.pinboardID != nil ? "取消收藏" : "一键收藏到「常用收藏」")
+                .help(item.pinboardID == nil ? "一键收藏到「常用收藏」" : unpinActionTitle)
                 .padding(.trailing, 2)
             }
 

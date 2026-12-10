@@ -6,6 +6,29 @@
 
 ## 2026-12-10
 
+### Fix — v1.1.1：删组二次确认与保活、FTS5 独立标题列、链接私网/敏感过滤与手动刷新
+
+- **删除 Pinboard 分组二次确认与保活窗口**（`DatabaseManager.swift`、`AppState.swift`、`DrawerView.swift`、`DrawerPanel.swift`）：
+  - 右键删除分组前弹出磨砂确认框，明确展示组内固定条目数与退回普通历史后的重新保留时长（且屏蔽误按回车触发）；
+  - `deletePinboard(id:)` 原子更新受影响条目的 `updated_at = now` 再清空 `pinboard_id`，避免旧收藏退回普通历史后被下一次清理误删。
+- **修复修改/清除备注标题后旧名仍可被 FTS 搜到的 Bug**（`DatabaseManager.swift`）：
+  - GRDB 新增无损迁移 `v3_fts_title_columns`，为 `clips_fts` 拆分独立 `custom_title` / `link_title` 列并全量重建索引；
+  - `updateCustomTitle` 与 `updateLinkMetadata` 改为精确覆写而非追加，改名或清空后旧标题立即可见为 0 命中且不再导致索引膨胀。
+- **链接预览超时加固、私网/敏感参数过滤与透明说明**（`LinkMetadataFetcher.swift`、`SettingsView.swift`、`README.md`）：
+  - `iconProvider.loadObject` 增加 3 秒独立超时与线程安全 `OnceGate` 守卫（叠加 7.5 秒总超时），防止异常站点卡死串行队列；
+  - 自动抓取默认跳过 RFC1918 私网 IP（`10.*` / `192.168.*` / `172.16-31.*`）、CGNAT（`100.64-127.*`）、链路本地、单标签主机、`.local`/`.internal` 后缀、含凭据 URL 及含 `token`/`auth`/`secret`/`reset-password`/`unsubscribe` 等一次性敏感参数的链接；
+  - 设置页与 README 明确标注「链接预览会由本机直接联网访问目标公网页面，关闭即可完全离线」。
+- **旧链接/失败链接元数据补抓与右键手动刷新**（`ClipboardMonitor.swift`、`AppState.swift`、`ClipCardView.swift`）：
+  - 重复复制已有 `.link` 条目（`touchIfExists` 去重路径）时，若标题与图标均为空则自动补抓一次；
+  - 链接卡片右键菜单新增 **「刷新链接预览」**（用户主动触发，允许对内网/旧链接主动刷新并弹出状态提示）。
+- **4 项交互与细节优化**：
+  - `DrawerView.swift`：备注标题弹窗仅预填已有 `customTitle`，将自动抓取的 `linkTitle` 作为输入框 placeholder，避免直接点保存把自动标题固化为备注；
+  - `OpenPasteApp.swift`：菜单栏「清空未固定历史」`NSAlert` 调整为「取消」在首位（默认回车），「清空未固定历史」为次按钮且无默认快捷键；
+  - `ClipCardView.swift`：已固定卡片的星标提示与右键菜单统一明确展示「取消固定（分组名）」；
+  - `ClipboardMonitor.swift`：`start()` 启动前检查 `CGDisplayIsAsleep(CGMainDisplayID())`，登录启动时若屏幕处于休眠状态则延迟到亮屏后再开启轮询。
+
+---
+
 ### Feat & Fix — v1.1.0：苹果原生链接富预览、一键星标收藏、备注标题与 5 项安全加固
 
 - **苹果原生 `LinkPresentation` 链接富预览**（`LinkMetadataFetcher.swift`、`ClipboardMonitor.swift`、`ClipCardView.swift`、`SettingsStore.swift`）：

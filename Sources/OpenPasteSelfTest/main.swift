@@ -383,6 +383,109 @@ func testAffectedEstimationAndLoopbackFilter() throws {
     try assertTrue(!LinkMetadataFetcher.shouldSkipHost("github.com"))
 }
 
+func testFTSTitleOverwriteAndClearLeavesZeroStaleMatches() throws {
+    let (tempDir, _, db) = try makeSandbox()
+    defer { try? FileManager.default.removeItem(at: tempDir) }
+
+    let (clip, _) = try db.insertClip(
+        ClipDraft(
+            kind: .link,
+            contentHash: ContentClassifier.sha256Hex("fts-title-test"),
+            previewText: "https://example.org/docs",
+            searchableText: "https://example.org/docs",
+            plainTextInline: "https://example.org/docs",
+            linkHost: "example.org"
+        ),
+        maxHistoryCount: 100
+    )
+
+    try db.updateCustomTitle(clipID: clip.id, customTitle: "AlphaReleaseNotes")
+    try assertEqual(try db.fetchClips(query: "AlphaReleaseNotes").count, 1)
+
+    // Rename custom title -> old title must disappear completely from FTS + LIKE
+    try db.updateCustomTitle(clipID: clip.id, customTitle: "BetaProductionDoc")
+    try assertEqual(try db.fetchClips(query: "AlphaReleaseNotes").count, 0, "Old custom title must not remain searchable in FTS")
+    try assertEqual(try db.fetchClips(query: "BetaProductionDoc").count, 1)
+
+    // Clear custom title -> previous custom title must return 0 matches
+    try db.updateCustomTitle(clipID: clip.id, customTitle: nil)
+    try assertEqual(try db.fetchClips(query: "BetaProductionDoc").count, 0, "Cleared custom title must not remain searchable in FTS")
+
+    // Updating link_title overwrites previous FTS link_title cleanly
+    _ = try db.updateLinkMetadata(clipID: clip.id, linkTitle: "InitialWebTitle", faviconBlob: nil)
+    try assertEqual(try db.fetchClips(query: "InitialWebTitle").count, 1)
+    _ = try db.updateLinkMetadata(clipID: clip.id, linkTitle: "RefreshedWebTitle", faviconBlob: nil)
+    try assertEqual(try db.fetchClips(query: "InitialWebTitle").count, 0, "Old link title must not remain searchable after refresh")
+    try assertEqual(try db.fetchClips(query: "RefreshedWebTitle").count, 1)
+}
+
+func testDeletePinboardRefreshesUpdatedAtForGraceWindow() throws {
+    let (tempDir, _, db) = try makeSandbox()
+    defer { try? FileManager.default.removeItem(at: tempDir) }
+
+    let board = try db.createPinboard(name: "临时收藏分组", colorHex: "#F59E0B")
+    let twentyFiveDaysAgo = Date().addingTimeInterval(-25 * 86_400)
+    let (oldClip, _) = try db.insertClip(
+        ClipDraft(
+            kind: .text,
+            contentHash: ContentClassifier.sha256Hex("old-pinned-before-board-delete"),
+            previewText: "25天前收藏的账号信息",
+            searchableText: "25天前收藏的账号信息",
+            plainTextInline: "25天前收藏的账号信息",
+            createdAt: twentyFiveDaysAgo
+        ),
+        maxHistoryCount: 100
+    )
+    try db.assignPinboard(clipID: oldClip.id, pinboardID: board.id)
+    try assertEqual(try db.countClips(pinboardID: board.id), 1)
+
+    // Deleting the pinboard unpins the clip AND refreshes updated_at so 14-day retention won't wipe it
+    try db.deletePinboard(id: board.id)
+    try assertEqual(try db.countUnpinnedAffected(retentionDays: 14, maxHistoryCount: 100), 0)
+
+    let cutoff = Date().addingTimeInterval(-14 * 86_400)
+    _ = try db.pruneExpiredUnpinned(olderThan: cutoff)
+    let remaining = try db.fetchClips()
+    try assertEqual(remaining.count, 1)
+    try assertEqual(remaining.first?.id, oldClip.id)
+    try assertEqual(remaining.first?.pinboardID, nil)
+}
+
+func testLinkMetadataPrivateAndSensitiveURLFiltering() throws {
+    let shouldSkip = [
+        "http://localhost:3000/dashboard",
+        "http://127.0.0.1:8080/api",
+        "http://10.0.1.5/gitlab/project",
+        "http://192.168.1.10/admin",
+        "http://172.16.0.12/jira/browse/ABC-1",
+        "http://100.64.1.2/tailscale",
+        "http://169.254.169.254/latest/meta-data",
+        "http://intranet/wiki",
+        "https://nas.local/share",
+        "https://service.corp.internal/status",
+        "https://user:pass@example.com/private",
+        "https://example.com/account/reset-password/xyz",
+        "https://example.com/email/unsubscribe?id=42",
+        "https://example.com/auth?token=abc123",
+        "https://example.com/callback?access_token=secret",
+        "https://s3.amazonaws.com/bucket/file?X-Amz-Signature=deadbeef"
+    ]
+    for raw in shouldSkip {
+        let url = URL(string: raw)!
+        try assertTrue(LinkMetadataFetcher.shouldSkipURL(url), "Expected shouldSkipURL == true for \(raw)")
+    }
+
+    let shouldAllow = [
+        "https://github.com/liangpishu/open-paste",
+        "https://developer.apple.com/documentation/linkpresentation?language=objc",
+        "https://example.com/search?postcode=100000&hotkey=1"
+    ]
+    for raw in shouldAllow {
+        let url = URL(string: raw)!
+        try assertTrue(!LinkMetadataFetcher.shouldSkipURL(url), "Expected shouldSkipURL == false for \(raw)")
+    }
+}
+
 func testLargeTextBlobOffloadingAndCleanup() throws {
     let (tempDir, blobs, db) = try makeSandbox()
     defer { try? FileManager.default.removeItem(at: tempDir) }
@@ -493,7 +596,10 @@ let suite: [(String, () throws -> Void)] = [
     ("Rich text content hash differs for same-length colors", testRichTextContentHashDiffersForSameLengthColors),
     ("Retention pruning removes expired unpinned and preserves pinned/fresh", testRetentionPrunesExpiredUnpinnedAndKeepsPinnedAndFresh),
     ("Link metadata, custom title search, default favorite, and unpin grace refresh", testLinkMetadataCustomTitleSearchAndUnpinRefresh),
-    ("Retention affected count estimation and loopback host skip", testAffectedEstimationAndLoopbackFilter)
+    ("Retention affected count estimation and loopback host skip", testAffectedEstimationAndLoopbackFilter),
+    ("FTS5 title rename and clear leaves zero stale matches", testFTSTitleOverwriteAndClearLeavesZeroStaleMatches),
+    ("Deleting pinboard refreshes clip updated_at for retention grace", testDeletePinboardRefreshesUpdatedAtForGraceWindow),
+    ("Link metadata skips private LAN, credentials, and sensitive token URLs", testLinkMetadataPrivateAndSensitiveURLFiltering)
 ]
 
 var passed = 0

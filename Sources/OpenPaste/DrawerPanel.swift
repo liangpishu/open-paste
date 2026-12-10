@@ -139,6 +139,7 @@ final class DrawerWindowController {
         removeMonitors()
         appState?.previewingItem = nil
         appState?.renamingItem = nil
+        appState?.deletingPinboard = nil
 
         if immediately {
             // Immediately release Key Window back to the target app so synthetic ⌘V lands in its editor
@@ -224,7 +225,10 @@ final class DrawerWindowController {
     /// into fast, silky horizontal card scrolling while leaving native horizontal swipes untouched.
     private func handleLocalScrollWheel(_ event: NSEvent, appState: AppState) -> NSEvent? {
         guard let panel, event.window == panel else { return event }
-        guard appState.previewingItem == nil, appState.renamingItem == nil, !appState.isCreatingPinboard else { return event }
+        guard appState.previewingItem == nil,
+              appState.renamingItem == nil,
+              appState.deletingPinboard == nil,
+              !appState.isCreatingPinboard else { return event }
 
         // Only redirect when pointer is inside the cards strip (below the 50pt top toolbar)
         if event.locationInWindow.y > panel.frame.height - 50 {
@@ -352,8 +356,12 @@ final class DrawerWindowController {
         let flags = event.modifierFlags.intersection([.command, .shift, .option, .control])
         let keyCode = Int(event.keyCode)
 
-        // Esc: close rename -> close preview -> clear search -> close drawer
+        // Esc: close delete confirm -> close rename -> close preview -> clear search -> close drawer
         if keyCode == kVK_Escape {
+            if appState.deletingPinboard != nil {
+                appState.deletingPinboard = nil
+                return nil
+            }
             if appState.renamingItem != nil {
                 appState.renamingItem = nil
                 return nil
@@ -368,6 +376,11 @@ final class DrawerWindowController {
                 return nil
             }
             hide()
+            return nil
+        }
+
+        // Modal guard while delete-pinboard confirmation overlay is visible (prevent accidental Enter/Delete/Paste)
+        if appState.deletingPinboard != nil {
             return nil
         }
 

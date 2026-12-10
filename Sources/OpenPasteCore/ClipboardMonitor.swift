@@ -51,10 +51,12 @@ public final class ClipboardMonitor: @unchecked Sendable {
     public func start() {
         stop()
         isStarted = true
-        isSystemAsleep = false
+        isSystemAsleep = CGDisplayIsAsleep(CGMainDisplayID()) != 0
         lastChangeCount = pasteboard.changeCount
-        startPollingTimer()
         installSleepObservers()
+        if !isSystemAsleep && !isPaused {
+            startPollingTimer()
+        }
     }
 
     public func stop() {
@@ -506,6 +508,11 @@ public final class ClipboardMonitor: @unchecked Sendable {
             DispatchQueue.main.async { [weak self] in
                 self?.onClipCaptured?(existing)
             }
+            // Backfill metadata for pre-v1.1 links or previously failed link fetches
+            if existing.kind == .link && settings.fetchLinkMetadata
+                && existing.linkTitle == nil && existing.linkFaviconBlob == nil {
+                fetchAndStoreLinkMetadata(urlString: plainText, clipID: existing.id, allowPrivateOrSensitive: false)
+            }
             return
         }
 
@@ -555,14 +562,39 @@ public final class ClipboardMonitor: @unchecked Sendable {
         }
 
         if inserted.kind == .link && settings.fetchLinkMetadata {
-            fetchAndStoreLinkMetadata(urlString: plainText, clipID: inserted.id)
+            fetchAndStoreLinkMetadata(urlString: plainText, clipID: inserted.id, allowPrivateOrSensitive: false)
         }
     }
 
-    private func fetchAndStoreLinkMetadata(urlString: String, clipID: Int64) {
-        LinkMetadataFetcher.shared.fetch(urlString: urlString) { [weak self] metadata in
-            guard let self, let metadata else { return }
-            guard metadata.title != nil || metadata.faviconPNGData != nil else { return }
+    /// Manually refreshes link title & favicon for an existing link clip (user-initiated, so intranet links are allowed).
+    public func refreshLinkMetadata(for item: ClipItem, completion: ((Bool) -> Void)? = nil) {
+        guard item.kind == .link else {
+            completion?(false)
+            return
+        }
+        let fullURL = blobStorage.loadFullPlainText(for: item)
+        fetchAndStoreLinkMetadata(
+            urlString: fullURL,
+            clipID: item.id,
+            allowPrivateOrSensitive: true,
+            completion: completion
+        )
+    }
+
+    private func fetchAndStoreLinkMetadata(
+        urlString: String,
+        clipID: Int64,
+        allowPrivateOrSensitive: Bool,
+        completion: ((Bool) -> Void)? = nil
+    ) {
+        LinkMetadataFetcher.shared.fetch(urlString: urlString, allowPrivateOrSensitive: allowPrivateOrSensitive) { [weak self] metadata in
+            guard let self else { return }
+            guard let metadata, metadata.title != nil || metadata.faviconPNGData != nil else {
+                if let completion {
+                    DispatchQueue.main.async { completion(false) }
+                }
+                return
+            }
             self.processingQueue.async {
                 var faviconBlob: String?
                 if let pngData = metadata.faviconPNGData {
@@ -578,6 +610,7 @@ public final class ClipboardMonitor: @unchecked Sendable {
                 }
                 DispatchQueue.main.async {
                     self.onLinkMetadataUpdated?(clipID)
+                    completion?(true)
                 }
             }
         }

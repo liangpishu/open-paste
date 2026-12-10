@@ -195,6 +195,30 @@ public final class DatabaseManager: @unchecked Sendable {
                 try db.execute(sql: "ALTER TABLE clips ADD COLUMN link_favicon_blob TEXT;")
             }
         }
+
+        migrator.registerMigration("v3_fts_title_columns") { db in
+            // Rebuild FTS5 table with dedicated custom_title and link_title columns so edits/clears overwrite cleanly
+            try db.execute(sql: """
+            DROP TABLE IF EXISTS clips_fts;
+            CREATE VIRTUAL TABLE clips_fts USING fts5(
+                searchable_text,
+                source_app_name,
+                file_names,
+                custom_title,
+                link_title,
+                tokenize='unicode61'
+            );
+            INSERT INTO clips_fts (rowid, searchable_text, source_app_name, file_names, custom_title, link_title)
+            SELECT
+                id,
+                COALESCE(plain_text_inline, preview_text, ''),
+                COALESCE(source_app_name, ''),
+                COALESCE(files_json, ''),
+                COALESCE(custom_title, ''),
+                COALESCE(link_title, '')
+            FROM clips;
+            """)
+        }
         return migrator
     }
 
@@ -280,8 +304,15 @@ public final class DatabaseManager: @unchecked Sendable {
             let newID = record.id ?? db.lastInsertedRowID
             let fileNames = draft.fileEntries.map(\.name).joined(separator: " ")
             try db.execute(
-                sql: "INSERT INTO clips_fts (rowid, searchable_text, source_app_name, file_names) VALUES (?, ?, ?, ?)",
-                arguments: [newID, draft.searchableText, draft.sourceAppName ?? "", fileNames]
+                sql: "INSERT INTO clips_fts (rowid, searchable_text, source_app_name, file_names, custom_title, link_title) VALUES (?, ?, ?, ?, ?, ?)",
+                arguments: [
+                    newID,
+                    draft.searchableText,
+                    draft.sourceAppName ?? "",
+                    fileNames,
+                    draft.customTitle ?? "",
+                    draft.linkTitle ?? ""
+                ]
             )
 
             let prunedBlobs = try pruneUnpinned(db, maxHistoryCount: max(50, maxHistoryCount))
@@ -300,6 +331,8 @@ public final class DatabaseManager: @unchecked Sendable {
 
     public func updateLinkMetadata(clipID: Int64, linkTitle: String?, faviconBlob: String?) throws -> String? {
         try dbPool.write { db in
+            let cleanedTitle = linkTitle?.trimmingCharacters(in: .whitespacesAndNewlines)
+            let finalTitle = (cleanedTitle?.isEmpty == false) ? cleanedTitle : nil
             let oldFavicon = try String.fetchOne(db, sql: "SELECT link_favicon_blob FROM clips WHERE id = ?", arguments: [clipID])
             try db.execute(
                 sql: """
@@ -308,12 +341,12 @@ public final class DatabaseManager: @unchecked Sendable {
                     link_favicon_blob = COALESCE(?, link_favicon_blob)
                 WHERE id = ?
                 """,
-                arguments: [linkTitle, faviconBlob, clipID]
+                arguments: [finalTitle, faviconBlob, clipID]
             )
-            if let linkTitle, !linkTitle.isEmpty {
+            if let finalTitle {
                 try db.execute(
-                    sql: "UPDATE clips_fts SET searchable_text = searchable_text || ' ' || ? WHERE rowid = ?",
-                    arguments: [linkTitle, clipID]
+                    sql: "UPDATE clips_fts SET link_title = ? WHERE rowid = ?",
+                    arguments: [finalTitle, clipID]
                 )
             }
             if let faviconBlob, let oldFavicon, oldFavicon != faviconBlob {
@@ -331,12 +364,11 @@ public final class DatabaseManager: @unchecked Sendable {
                 sql: "UPDATE clips SET custom_title = ? WHERE id = ?",
                 arguments: [finalValue, clipID]
             )
-            if let finalValue {
-                try db.execute(
-                    sql: "UPDATE clips_fts SET searchable_text = searchable_text || ' ' || ? WHERE rowid = ?",
-                    arguments: [finalValue, clipID]
-                )
-            }
+            // Exact overwrite in FTS so renaming or clearing immediately removes stale title tokens
+            try db.execute(
+                sql: "UPDATE clips_fts SET custom_title = ? WHERE rowid = ?",
+                arguments: [finalValue ?? "", clipID]
+            )
         }
     }
 
@@ -610,6 +642,11 @@ public final class DatabaseManager: @unchecked Sendable {
 
     public func deletePinboard(id: Int64) throws {
         try dbPool.write { db in
+            // Refresh updated_at of clips in this pinboard so they return to normal history with a fresh retention window
+            try db.execute(
+                sql: "UPDATE clips SET pinboard_id = NULL, updated_at = ? WHERE pinboard_id = ?",
+                arguments: [Date().timeIntervalSince1970, id]
+            )
             try db.execute(sql: "DELETE FROM pinboards WHERE id = ?", arguments: [id])
         }
     }

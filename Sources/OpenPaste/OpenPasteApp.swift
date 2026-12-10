@@ -164,9 +164,11 @@ final class OpenPasteAppDelegate: NSObject, NSApplicationDelegate {
         alert.messageText = "确定清空所有未固定历史记录吗？"
         alert.informativeText = "固定在分组（Pinboards）中的内容将被保留，此操作无法撤销。"
         alert.alertStyle = .warning
-        alert.addButton(withTitle: "清空未固定历史")
         alert.addButton(withTitle: "取消")
-        if alert.runModal() == .alertFirstButtonReturn {
+        let confirmButton = alert.addButton(withTitle: "清空未固定历史")
+        confirmButton.hasDestructiveAction = true
+        confirmButton.keyEquivalent = ""
+        if alert.runModal() == .alertSecondButtonReturn {
             appState.clearHistory(keepPinned: true)
         }
     }
@@ -184,7 +186,7 @@ final class OpenPasteAppDelegate: NSObject, NSApplicationDelegate {
         }
 
         let window = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 520, height: 410),
+            contentRect: NSRect(x: 0, y: 0, width: 520, height: 440),
             styleMask: [.titled, .closable, .miniaturizable],
             backing: .buffered,
             defer: false

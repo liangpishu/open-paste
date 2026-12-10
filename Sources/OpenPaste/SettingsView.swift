@@ -30,7 +30,7 @@ struct SettingsView: View {
                     Label("隐私忽略", systemImage: "hand.raised")
                 }
         }
-        .frame(width: 500, height: 390)
+        .frame(width: 500, height: 420)
         .padding(14)
         .onAppear {
             appState.refreshStats()
@@ -71,7 +71,13 @@ struct SettingsView: View {
             Section("粘贴与链接") {
                 Toggle("选中卡片后自动粘贴到原应用", isOn: $settings.autoPasteEnabled)
                 Toggle("默认以纯文本粘贴（去除富文本样式）", isOn: $settings.pasteAsPlainTextByDefault)
-                Toggle("自动获取链接网页标题与站点图标", isOn: $settings.fetchLinkMetadata)
+                VStack(alignment: .leading, spacing: 4) {
+                    Toggle("自动获取链接网页标题与站点图标", isOn: $settings.fetchLinkMetadata)
+                    Text("开启后，复制公网 http/https 链接时会由本机直接访问目标网页提取标题与图标（不经任何第三方服务器，自动跳过内网地址及含敏感 token 的链接；关闭即可保持完全离线）。")
+                        .font(.system(size: 11))
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
                 Toggle("登录 macOS 时自动启动", isOn: $settings.launchAtLogin)
             }
 

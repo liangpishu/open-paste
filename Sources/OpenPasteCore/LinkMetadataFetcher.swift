@@ -12,8 +12,24 @@ public struct FetchedLinkMetadata: Sendable {
     }
 }
 
+/// Thread-safe one-shot latch guaranteeing completion + queue progression run exactly once,
+/// even if Apple's `NSItemProvider.loadObject` hangs or fires after timeout.
+private final class OnceGate: @unchecked Sendable {
+    private let lock = NSLock()
+    private var didFire = false
+
+    func tryEnter() -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        if didFire { return false }
+        didFire = true
+        return true
+    }
+}
+
 /// Fetches webpage title and compact 64x64 PNG favicon using Apple's native LinkPresentation framework.
-/// Strictly serialized (1 request at a time, 5s timeout) and skips loopback addresses to avoid memory/CPU spikes.
+/// Strictly serialized (1 request at a time, 5s fetch timeout + 3s icon load timeout) and skips loopback,
+/// private LAN hosts, credentials, and sensitive/one-time token URLs during automatic capture.
 public final class LinkMetadataFetcher: @unchecked Sendable {
     public static let shared = LinkMetadataFetcher()
 
@@ -28,19 +44,26 @@ public final class LinkMetadataFetcher: @unchecked Sendable {
 
     private init() {}
 
-    public func fetch(urlString: String, completion: @escaping @Sendable (FetchedLinkMetadata?) -> Void) {
+    public func fetch(
+        urlString: String,
+        allowPrivateOrSensitive: Bool = false,
+        completion: @escaping @Sendable (FetchedLinkMetadata?) -> Void
+    ) {
         let trimmed = urlString.trimmingCharacters(in: .whitespacesAndNewlines)
         guard let url = URL(string: trimmed),
               let scheme = url.scheme?.lowercased(),
               (scheme == "http" || scheme == "https"),
-              let host = url.host?.lowercased(),
-              !Self.shouldSkipHost(host) else {
+              url.host != nil else {
+            completion(nil)
+            return
+        }
+
+        if !allowPrivateOrSensitive && Self.shouldSkipURL(url) {
             completion(nil)
             return
         }
 
         lock.lock()
-        // Cap backlog so rapid bulk link copying doesn't pile up stale fetches
         if queue.count >= 8 {
             let dropped = queue.removeFirst()
             dropped.completion(nil)
@@ -73,14 +96,26 @@ public final class LinkMetadataFetcher: @unchecked Sendable {
         provider.timeout = 5.0
         provider.shouldFetchSubresources = true
 
-        provider.startFetchingMetadata(for: next.url) { [weak self] metadata, _ in
-            guard let self else {
-                next.completion(nil)
-                return
+        let finishGate = OnceGate()
+        let finish: @Sendable (FetchedLinkMetadata?) -> Void = { [weak self] result in
+            guard finishGate.tryEnter() else { return }
+            next.completion(result)
+            DispatchQueue.main.async {
+                self?.processNextOnMain()
             }
+        }
+
+        // Overall safety guard in case LPMetadataProvider itself ignores its timeout
+        let overallTimeout = DispatchWorkItem {
+            provider.cancel()
+            finish(nil)
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 7.5, execute: overallTimeout)
+
+        provider.startFetchingMetadata(for: next.url) { metadata, _ in
             guard let metadata else {
-                next.completion(nil)
-                DispatchQueue.main.async { self.processNextOnMain() }
+                overallTimeout.cancel()
+                finish(nil)
                 return
             }
 
@@ -89,24 +124,90 @@ public final class LinkMetadataFetcher: @unchecked Sendable {
 
             if let iconProvider = metadata.iconProvider,
                iconProvider.canLoadObject(ofClass: NSImage.self) {
+                // Dedicated 3-second timeout guard so a stalled iconProvider never deadlocks the serial queue
+                let iconTimeout = DispatchWorkItem {
+                    overallTimeout.cancel()
+                    finish(FetchedLinkMetadata(title: cleanTitle, faviconPNGData: nil))
+                }
+                DispatchQueue.main.asyncAfter(deadline: .now() + 3.0, execute: iconTimeout)
+
                 iconProvider.loadObject(ofClass: NSImage.self) { object, _ in
+                    iconTimeout.cancel()
+                    overallTimeout.cancel()
                     let pngData = (object as? NSImage).flatMap { Self.renderCompactFaviconPNG(from: $0) }
-                    next.completion(FetchedLinkMetadata(title: cleanTitle, faviconPNGData: pngData))
-                    DispatchQueue.main.async { self.processNextOnMain() }
+                    finish(FetchedLinkMetadata(title: cleanTitle, faviconPNGData: pngData))
                 }
             } else {
-                next.completion(FetchedLinkMetadata(title: cleanTitle, faviconPNGData: nil))
-                DispatchQueue.main.async { self.processNextOnMain() }
+                overallTimeout.cancel()
+                finish(FetchedLinkMetadata(title: cleanTitle, faviconPNGData: nil))
             }
         }
     }
 
-    public static func shouldSkipHost(_ host: String) -> Bool {
-        if host == "localhost" || host == "127.0.0.1" || host == "::1" || host == "0.0.0.0" {
+    /// Returns true if the URL should not be fetched automatically (private network, embedded credentials, or sensitive/one-time tokens).
+    public static func shouldSkipURL(_ url: URL) -> Bool {
+        guard let host = url.host?.lowercased(), !host.isEmpty else { return true }
+        if shouldSkipHost(host) {
             return true
         }
-        if host.hasSuffix(".localhost") {
+        // Skip URLs containing embedded username/password credentials
+        if url.user != nil || url.password != nil {
             return true
+        }
+
+        // Skip likely one-time / auth / secret links so automatic GET never consumes tokens
+        let pathLower = url.path.lowercased()
+        let sensitivePaths = [
+            "reset-password", "reset_password", "resetpassword",
+            "unsubscribe", "verify-email", "verify_email",
+            "magic-link", "magic_link", "one-time", "oauth/callback"
+        ]
+        if sensitivePaths.contains(where: { pathLower.contains($0) }) {
+            return true
+        }
+
+        if let queryItems = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems, !queryItems.isEmpty {
+            let sensitiveParamNames: Set<String> = [
+                "token", "access_token", "id_token", "refresh_token",
+                "auth", "secret", "password", "passwd", "pwd",
+                "signature", "sig", "api_key", "apikey", "key",
+                "invite", "code", "ticket", "session", "jwt",
+                "x-amz-signature", "x-amz-security-token"
+            ]
+            if queryItems.contains(where: { sensitiveParamNames.contains($0.name.lowercased()) }) {
+                return true
+            }
+        }
+
+        return false
+    }
+
+    public static func shouldSkipHost(_ host: String) -> Bool {
+        let lower = host.trimmingCharacters(in: CharacterSet(charactersIn: "[]")).lowercased()
+        if lower == "localhost" || lower == "127.0.0.1" || lower == "::1" || lower == "0.0.0.0" {
+            return true
+        }
+        // Single-label internal hostnames (e.g. http://gitlab/ or http://intranet/)
+        if !lower.contains(".") && !lower.contains(":") {
+            return true
+        }
+        let privateSuffixes = [".localhost", ".local", ".internal", ".lan", ".home", ".corp", ".intranet", ".localdomain"]
+        if privateSuffixes.contains(where: { lower.hasSuffix($0) }) {
+            return true
+        }
+        // IPv4 RFC1918, loopback, link-local, and CGNAT/Tailscale (100.64.0.0/10)
+        let octets = lower.split(separator: ".").compactMap { Int($0) }
+        if octets.count == 4 && octets.allSatisfy({ (0...255).contains($0) }) {
+            let a = octets[0], b = octets[1]
+            if a == 127 || a == 10 || a == 0 { return true }
+            if a == 192 && b == 168 { return true }
+            if a == 169 && b == 254 { return true }
+            if a == 172 && (16...31).contains(b) { return true }
+            if a == 100 && (64...127).contains(b) { return true }
+        }
+        // IPv6 ULA / link-local
+        if lower.hasPrefix("fe80:") || lower.hasPrefix("fc") || lower.hasPrefix("fd") {
+            if lower.contains(":") { return true }
         }
         return false
     }

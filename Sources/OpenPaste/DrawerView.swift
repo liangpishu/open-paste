@@ -94,6 +94,17 @@ struct DrawerView: View {
                 )
                 .transition(.opacity)
             }
+
+            if let pendingDelete = appState.deletingPinboard {
+                ConfirmDeletePinboardOverlay(
+                    board: pendingDelete.board,
+                    clipCount: pendingDelete.clipCount,
+                    retentionDays: appState.settings.retentionDays,
+                    onCancel: { appState.deletingPinboard = nil },
+                    onConfirm: { appState.deletePinboard(pendingDelete.board) }
+                )
+                .transition(.opacity)
+            }
         }
         .clipShape(UnevenRoundedRectangle(topLeadingRadius: 18, bottomLeadingRadius: 0, bottomTrailingRadius: 0, topTrailingRadius: 18))
         .overlay(alignment: .top) {
@@ -179,7 +190,7 @@ struct DrawerView: View {
                             tabPill(title: board.name, dotHex: board.colorHex, tab: .pinboard(board.id))
                                 .contextMenu {
                                     Button("删除分组「\(board.name)」", role: .destructive) {
-                                        appState.deletePinboard(board)
+                                        appState.requestDeletePinboard(board)
                                     }
                                 }
                         }
@@ -409,6 +420,9 @@ struct DrawerView: View {
                                         onRename: {
                                             appState.selectedClipID = item.id
                                             appState.renamingItem = item
+                                        },
+                                        onRefreshLink: {
+                                            appState.refreshLinkPreview(for: item)
                                         }
                                     )
                                     .equatable()
@@ -494,7 +508,15 @@ private struct RenameClipOverlay: View {
         self.item = item
         self.onCancel = onCancel
         self.onSave = onSave
-        _draftTitle = State(initialValue: item.customTitle ?? item.linkTitle ?? "")
+        // Only pre-fill existing custom title; keep automatic linkTitle as placeholder so saving unmodified won't freeze it
+        _draftTitle = State(initialValue: item.customTitle ?? "")
+    }
+
+    private var placeholderText: String {
+        if let linkTitle = item.linkTitle, !linkTitle.isEmpty {
+            return "默认网页标题：\(linkTitle)"
+        }
+        return "例如：UAT 测试账号、接口文档、常用回复"
     }
 
     var body: some View {
@@ -513,7 +535,7 @@ private struct RenameClipOverlay: View {
                         .foregroundStyle(.secondary)
                 }
 
-                TextField("例如：UAT 测试账号、接口文档、常用回复", text: $draftTitle)
+                TextField(placeholderText, text: $draftTitle)
                     .textFieldStyle(.roundedBorder)
                     .focused($fieldFocused)
                     .onSubmit {
@@ -557,6 +579,68 @@ private struct RenameClipOverlay: View {
             DispatchQueue.main.async {
                 fieldFocused = true
             }
+        }
+    }
+}
+
+private struct ConfirmDeletePinboardOverlay: View {
+    let board: Pinboard
+    let clipCount: Int
+    let retentionDays: Int
+    let onCancel: () -> Void
+    let onConfirm: () -> Void
+
+    private var messageText: String {
+        if clipCount > 0 {
+            let graceText = retentionDays > 0 ? "并重新保留 \(retentionDays) 天" : ""
+            return "该分组内有 \(clipCount) 条固定内容。删除分组后，这些内容不会丢失，会退回普通剪贴板历史\(graceText)。"
+        }
+        return "该分组当前为空，删除后无法恢复。"
+    }
+
+    var body: some View {
+        ZStack {
+            Color.black.opacity(0.34)
+                .ignoresSafeArea()
+                .onTapGesture { onCancel() }
+
+            VStack(alignment: .leading, spacing: 12) {
+                HStack(spacing: 8) {
+                    Image(systemName: "exclamationmark.triangle.fill")
+                        .foregroundStyle(.orange)
+                    Text("确定删除分组「\(board.name)」吗？")
+                        .font(.system(size: 13.5, weight: .semibold))
+                        .lineLimit(1)
+                }
+
+                Text(messageText)
+                    .font(.system(size: 12))
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+
+                HStack {
+                    Spacer()
+                    Button("取消") {
+                        onCancel()
+                    }
+                    .controlSize(.small)
+                    Button("删除分组", role: .destructive) {
+                        onConfirm()
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .tint(.red)
+                    .controlSize(.small)
+                }
+            }
+            .padding(16)
+            .frame(width: 390)
+            .background(.regularMaterial)
+            .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    .strokeBorder(Color.white.opacity(0.18), lineWidth: 1)
+            )
+            .shadow(color: .black.opacity(0.32), radius: 20, y: 6)
         }
     }
 }
