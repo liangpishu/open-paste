@@ -4,4 +4,9 @@ build/
 dist/
 *.xcodeproj
 *.xcworkspace
+*.p12
+*.pfx
+*.cer
+*.pem
+*.key
 .DS_Store

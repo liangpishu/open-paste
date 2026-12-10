@@ -6,11 +6,13 @@
 
 ## 2026-12-10
 
-### Fix — v1.1.3：修复富文本卡片仅显示单行不自动换行的问题
+### Fix — v1.1.3：修复富文本卡片仅显示单行不自动换行的问题 + 云端固定自签名支持
 
 - `Sources/OpenPaste/ClipCardView.swift`：
   - **根因**：AppKit `NSTextField`（不同于 iOS `UILabel`）设置 `lineBreakMode = .byTruncatingTail` 会强行关闭多行换行，且未同步 `preferredMaxLayoutWidth`；
   - **修复**：`AttributedPreviewText` 改用 `usesSingleLineMode = false`、`lineBreakMode = .byWordWrapping`、`cell?.wraps = true`、`cell?.isScrollable = false`、`cell?.truncatesLastVisibleLine = true`，并在 `sizeThatFits` 与 `layout()` 中同步 `preferredMaxLayoutWidth`，使富文本卡片支持 8 行自动换行并在末行优雅截断省略号。
+- `.github/workflows/release.yml`、`scripts/build-app.sh`、`.gitignore`：
+  - 支持从 GitHub Secrets（`MACOS_SIGN_P12_BASE64` / `MACOS_SIGN_P12_PASSWORD` / 可选 `MACOS_SIGN_IDENTITY`）导入固定自签名证书在云端临时钥匙串签名，未配置时自动回退 ad-hoc，并在任务结束后自动清理临时钥匙串与证书文件；`.gitignore` 增加证书/私钥扩展名防误提交。
 
 ---
 

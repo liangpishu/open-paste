@@ -99,10 +99,25 @@ cat > "$CONTENTS_DIR/Info.plist" <<EOF
 EOF
 
 SIGN_IDENTITY="${OPENPASTE_SIGN_IDENTITY:-OpenPaste Dev}"
-if security find-identity -v -p codesigning 2>/dev/null | grep -Fq "\"$SIGN_IDENTITY\""; then
-  echo "==> Code signing $APP_BUNDLE with persistent identity \"$SIGN_IDENTITY\"..."
-  codesign --force --deep --sign "$SIGN_IDENTITY" "$APP_BUNDLE"
+SIGN_KEYCHAIN="${OPENPASTE_SIGN_KEYCHAIN:-}"
+if [[ -n "$SIGN_KEYCHAIN" ]]; then
+  FIND_IDENTITY_OUT="$(security find-identity -v -p codesigning "$SIGN_KEYCHAIN" 2>/dev/null || true)"
 else
+  FIND_IDENTITY_OUT="$(security find-identity -v -p codesigning 2>/dev/null || true)"
+fi
+
+if printf '%s\n' "$FIND_IDENTITY_OUT" | grep -Fq "\"$SIGN_IDENTITY\""; then
+  echo "==> Code signing $APP_BUNDLE with persistent identity \"$SIGN_IDENTITY\"..."
+  if [[ -n "$SIGN_KEYCHAIN" ]]; then
+    codesign --force --deep --keychain "$SIGN_KEYCHAIN" --sign "$SIGN_IDENTITY" "$APP_BUNDLE"
+  else
+    codesign --force --deep --sign "$SIGN_IDENTITY" "$APP_BUNDLE"
+  fi
+else
+  if [[ "${OPENPASTE_REQUIRE_SIGNED:-0}" == "1" ]]; then
+    echo "Error: required signing identity \"$SIGN_IDENTITY\" not found or not trusted for code signing." >&2
+    exit 1
+  fi
   echo "==> Ad-hoc code signing $APP_BUNDLE..."
   codesign --force --deep --sign - "$APP_BUNDLE"
   echo "    (Tip: ad-hoc rebuilds change CDHash; if Accessibility shows ON but doesn't paste,"

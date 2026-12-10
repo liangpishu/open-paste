@@ -37,39 +37,107 @@ jobs:
       - name: Run OpenPasteCore self-tests
         run: swift run OpenPasteSelfTest
 
+      - name: Import fixed code-signing certificate (if configured in Secrets)
+        id: signing
+        env:
+          MACOS_SIGN_P12_BASE64: ${{ secrets.MACOS_SIGN_P12_BASE64 }}
+          MACOS_SIGN_P12_PASSWORD: ${{ secrets.MACOS_SIGN_P12_PASSWORD }}
+          MACOS_SIGN_IDENTITY: ${{ secrets.MACOS_SIGN_IDENTITY }}
+        run: |
+          if [[ -z "$MACOS_SIGN_P12_BASE64" ]]; then
+            echo "No MACOS_SIGN_P12_BASE64 secret configured; falling back to ad-hoc signing."
+            echo "fixed_cert=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          SIGN_IDENTITY="${MACOS_SIGN_IDENTITY:-OpenPaste Dev}"
+          KEYCHAIN_PATH="$RUNNER_TEMP/openpaste-signing.keychain-db"
+          KEYCHAIN_PASSWORD="$(uuidgen)"
+          P12_PATH="$RUNNER_TEMP/openpaste-signing.p12"
+          CERT_PEM="$RUNNER_TEMP/openpaste-cert.pem"
+
+          printf '%s' "$MACOS_SIGN_P12_BASE64" | tr -d '\r\n ' | base64 --decode > "$P12_PATH"
+
+          security create-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
+          security set-keychain-settings -lut 21600 "$KEYCHAIN_PATH"
+          security unlock-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
+
+          security import "$P12_PATH" \
+            -k "$KEYCHAIN_PATH" \
+            -P "$MACOS_SIGN_P12_PASSWORD" \
+            -f pkcs12 \
+            -A \
+            -T /usr/bin/codesign \
+            -T /usr/bin/security
+
+          security list-keychains -d user -s "$KEYCHAIN_PATH" login.keychain-db
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
+
+          # Trust self-signed code-signing cert in runner's System keychain so `find-identity -v` and `codesign --verify` succeed
+          security find-certificate -c "$SIGN_IDENTITY" -p "$KEYCHAIN_PATH" > "$CERT_PEM"
+          if [[ ! -s "$CERT_PEM" ]]; then
+            echo "Error: certificate matching \"$SIGN_IDENTITY\" not found inside imported .p12" >&2
+            exit 1
+          fi
+          sudo security add-trusted-cert -d -r trustRoot -p codeSign -k /Library/Keychains/System.keychain "$CERT_PEM"
+
+          security find-identity -v -p codesigning "$KEYCHAIN_PATH"
+          echo "fixed_cert=true" >> "$GITHUB_OUTPUT"
+          echo "keychain=${KEYCHAIN_PATH}" >> "$GITHUB_OUTPUT"
+          echo "identity=${SIGN_IDENTITY}" >> "$GITHUB_OUTPUT"
+
       - name: Build Universal OpenPaste.app and DMG
         env:
           OPENPASTE_VERSION: ${{ steps.meta.outputs.version }}
           OPENPASTE_UNIVERSAL: "1"
+          OPENPASTE_SIGN_KEYCHAIN: ${{ steps.signing.outputs.keychain }}
+          OPENPASTE_SIGN_IDENTITY: ${{ steps.signing.outputs.identity }}
+          OPENPASTE_REQUIRE_SIGNED: ${{ steps.signing.outputs.fixed_cert == 'true' && '1' || '0' }}
         run: |
           chmod +x scripts/build-app.sh scripts/build-dmg.sh
           ./scripts/build-dmg.sh
           codesign --verify --deep --strict dist/OpenPaste.app
+          codesign -dvv dist/OpenPaste.app 2>&1 | grep -E "Identifier=|Authority=|Signature=" || true
           lipo -info dist/OpenPaste.app/Contents/MacOS/OpenPaste
           ls -la dist/OpenPaste.app/Contents/Resources
+
+      - name: Clean up temporary signing keychain and certificate files
+        if: always()
+        run: |
+          rm -f "$RUNNER_TEMP/openpaste-signing.p12" "$RUNNER_TEMP/openpaste-cert.pem"
+          if [[ -f "$RUNNER_TEMP/openpaste-signing.keychain-db" ]]; then
+            security delete-keychain "$RUNNER_TEMP/openpaste-signing.keychain-db" || true
+          fi
 
       - name: Create or update GitHub Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAG: ${{ steps.meta.outputs.tag }}
           VERSION: ${{ steps.meta.outputs.version }}
+          FIXED_CERT: ${{ steps.signing.outputs.fixed_cert }}
         run: |
           DMG_FILE="dist/OpenPaste-v${VERSION}-universal.dmg"
           SHA_FILE="dist/SHA256SUMS.txt"
 
-          cat > /tmp/release-notes.md <<'EOF'
+          if [[ "$FIXED_CERT" == "true" ]]; then
+            SIGN_NOTE="> 签名说明：本 Release 使用固定自签名证书签名（未经过 Apple 公证）。首次打开放行并授权辅助功能后，后续直接下载新版本覆盖升级将自动保留辅助功能权限。"
+          else
+            SIGN_NOTE="> 说明：本 Release 为 Ad-hoc 签名包，如需在覆盖升级时自动保留权限，建议使用固定证书打包（详见 README）。"
+          fi
+
+          cat > /tmp/release-notes.md <<EOF
           ## OpenPaste macOS Universal (Apple Silicon + Intel)
 
           ### 安装步骤
-          1. 下载下方 `.dmg` 文件并双击打开；
+          1. 下载下方 \`.dmg\` 文件并双击打开；
           2. 将 **OpenPaste.app** 拖入 **Applications（应用程序）** 文件夹；
           3. **首次打开放行（未公证开源版）**：如 macOS 提示「无法验证开发者 / 已损坏」，在终端执行以下命令去掉下载隔离标记即可正常打开：
-             ```bash
+             \`\`\`bash
              xattr -cr /Applications/OpenPaste.app
-             ```
-          4. **启用回车 / 双击自动粘贴**：在 **系统设置 → 隐私与安全性 → 辅助功能（设备控制和数据访问）** 中勾选 `OpenPaste`。
+             \`\`\`
+          4. **启用回车 / 双击自动粘贴**：在 **系统设置 → 隐私与安全性 → 辅助功能（设备控制和数据访问）** 中勾选 \`OpenPaste\`。
 
-          > 说明：如需在未来覆盖升级版本时自动保留权限，建议使用本机固定证书本地打包（详见 README）。
+          ${SIGN_NOTE}
           EOF
 
           if gh release view "$TAG" >/dev/null 2>&1; then
