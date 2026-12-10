@@ -6,6 +6,14 @@
 
 ## 2026-12-10
 
+### Fix — v1.1.3：修复富文本卡片仅显示单行不自动换行的问题
+
+- `Sources/OpenPaste/ClipCardView.swift`：
+  - **根因**：AppKit `NSTextField`（不同于 iOS `UILabel`）设置 `lineBreakMode = .byTruncatingTail` 会强行关闭多行换行，且未同步 `preferredMaxLayoutWidth`；
+  - **修复**：`AttributedPreviewText` 改用 `usesSingleLineMode = false`、`lineBreakMode = .byWordWrapping`、`cell?.wraps = true`、`cell?.isScrollable = false`、`cell?.truncatesLastVisibleLine = true`，并在 `sizeThatFits` 与 `layout()` 中同步 `preferredMaxLayoutWidth`，使富文本卡片支持 8 行自动换行并在末行优雅截断省略号。
+
+---
+
 ### Fix — v1.1.2：消除白底抽屉圆角黑边、彻底隔离弹窗与输入法快捷键
 
 - **彻底消除抽屉顶部圆角黑边与矩形阴影残留**（`DrawerPanel.swift`、`DrawerView.swift`）：

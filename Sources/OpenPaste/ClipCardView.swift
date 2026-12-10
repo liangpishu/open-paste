@@ -624,6 +624,13 @@ final class PassiveTextField: NSTextField {
     override func hitTest(_ point: NSPoint) -> NSView? {
         nil
     }
+
+    override func layout() {
+        super.layout()
+        if bounds.width > 0, abs(preferredMaxLayoutWidth - bounds.width) > 0.5 {
+            preferredMaxLayoutWidth = bounds.width
+        }
+    }
 }
 
 /// Lightweight AppKit label for rendering normalized NSAttributedString without SwiftUI AttributedString conversion overhead.
@@ -636,8 +643,13 @@ struct AttributedPreviewText: NSViewRepresentable {
         label.isSelectable = false
         label.drawsBackground = false
         label.isBezeled = false
+        label.usesSingleLineMode = false
+        label.lineBreakMode = .byWordWrapping
         label.maximumNumberOfLines = 8
-        label.lineBreakMode = .byTruncatingTail
+        label.cell?.wraps = true
+        label.cell?.isScrollable = false
+        label.cell?.truncatesLastVisibleLine = true
+        label.preferredMaxLayoutWidth = 234
         label.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         label.setContentCompressionResistancePriority(.defaultLow, for: .vertical)
         return label
@@ -645,5 +657,14 @@ struct AttributedPreviewText: NSViewRepresentable {
 
     func updateNSView(_ nsView: NSTextField, context: Context) {
         nsView.attributedStringValue = attributedString
+    }
+
+    func sizeThatFits(_ proposal: ProposedViewSize, nsView: NSTextField, context: Context) -> CGSize? {
+        let width = proposal.width ?? 234
+        if width > 0, abs(nsView.preferredMaxLayoutWidth - width) > 0.5 {
+            nsView.preferredMaxLayoutWidth = width
+        }
+        let height = proposal.height ?? 143
+        return CGSize(width: width, height: height)
     }
 }
