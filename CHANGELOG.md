@@ -10,12 +10,12 @@
 
 - **彻底消除抽屉顶部圆角黑边与矩形阴影残留**（`DrawerPanel.swift`、`DrawerView.swift`）：
   - **根因**：SwiftUI `.clipShape` 无法裁剪底层 AppKit `NSVisualEffectView` 的 WindowServer 毛玻璃表面和 `NSPanel` 阴影，且原先的 `0.8pt` 顶部描边叠加在 `.clipShape` 外部，在浅色/白底背景下会露出底层矩形黑角与探出圆角的直边；同时无边框面板误加了 `.fullSizeContentView`；
-  - **修复**：新增 `TopRoundedVisualEffectView` 作为 `panel.contentView`，使用原生 `NSVisualEffectView.maskImage`（18pt 顶部圆弧 + 底部直角 9-slice 拉伸蒙版）在 WindowServer 层精准裁剪毛玻璃与窗口阴影；移除 `.fullSizeContentView`；顶部细高光改用匹配 18pt 圆弧的渐隐描边并放在 `.clipShape` 内部。
+  - **修复**：新增 `TopRoundedVisualEffectView` 作为 `panel.contentView`，按抽屉真实 `bounds.size` 1:1 动态生成 `NSVisualEffectView.maskImage`（顶部精确 18pt 圆弧、底部直角，规避 macOS 忽略 `capInsets` 导致毛玻璃边缘被拉伸畸变的问题）在 WindowServer 层精准裁剪毛玻璃与窗口阴影；移除 `.fullSizeContentView`；顶部细高光改用匹配 18pt 圆弧的渐隐描边并放在 `.clipShape` 内部。
 - **修复新建固定分组按空格触发预览及所有输入态/输入法快捷键误触**（`DrawerPanel.swift`、`DrawerView.swift`、`AppState.swift`）：
   - **根因**：`handleLocalKeyDown` 原先未对 `isCreatingPinboard` 做前置全量拦截，且未判断中文输入法组字状态（`hasMarkedText()`），导致输入空格、方向键、`⌘⌫`、`⌘1–9`、`Esc` 时会误触卡片预览、删卡或直接关抽屉；
   - **修复**：
-    - 将「新建固定分组」从易丢焦的 `.popover` 升级为抽屉内嵌磨砂弹层 `CreatePinboardOverlay`；
-    - 重构 `handleLocalKeyDown` 为严格状态机：优先放行所有 IME 输入法组字按键（`textView.hasMarkedText()`）；`isCreatingPinboard` 与 `renamingItem` 输入弹层期间仅透传 `⌘A/C/X/V/Z` 与 `Esc` 关弹层，其余按键（空格、回车、退格、`⌘⌫`、方向键、`⌘1–9`）完全交给输入框，零误触；
+    - 保留更精致的原生 `.popover` 气泡（自动聚焦输入框，并在全局点击监听中放行子窗口区域防误关抽屉）；
+    - 重构 `handleLocalKeyDown` 为严格状态机：优先放行所有 IME 输入法组字按键（`textView.hasMarkedText()`）；`isCreatingPinboard`（气泡弹窗）与 `renamingItem`（备注弹层）期间仅透传 `⌘A/C/X/V/Z` 与 `Esc` 关弹窗，其余按键（空格、回车、退格、`⌘⌫`、方向键、`⌘1–9`）完全交给输入框，零误触；
     - 预览态下屏蔽删卡与直接打字搜索，保留 `Space`/`Esc` 关闭、`Enter` 粘贴和 `⌘C`/`⌘A` 复制文本；
     - 搜索框非空时 `⌘⌫` 与 `⌘←` 归还原生行编辑行为，不再误删卡片或跳首条。
 

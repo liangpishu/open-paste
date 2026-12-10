@@ -82,18 +82,6 @@ struct DrawerView: View {
                 .transition(.opacity)
             }
 
-            if appState.isCreatingPinboard {
-                CreatePinboardOverlay(
-                    colorPresets: pinboardColorPresets,
-                    onCancel: { appState.isCreatingPinboard = false },
-                    onCreate: { name, colorHex in
-                        appState.isCreatingPinboard = false
-                        appState.createPinboard(name: name, colorHex: colorHex)
-                    }
-                )
-                .transition(.opacity)
-            }
-
             if let pendingDelete = appState.deletingPinboard {
                 ConfirmDeletePinboardOverlay(
                     board: pendingDelete.board,
@@ -226,6 +214,16 @@ struct DrawerView: View {
                     }
                     .buttonStyle(.plain)
                     .help("新建 Pinboard 分组")
+                    .popover(isPresented: $appState.isCreatingPinboard, arrowEdge: .bottom) {
+                        NewPinboardPopoverView(
+                            colorPresets: pinboardColorPresets,
+                            onCancel: { appState.isCreatingPinboard = false },
+                            onCreate: { name, colorHex in
+                                appState.isCreatingPinboard = false
+                                appState.createPinboard(name: name, colorHex: colorHex)
+                            }
+                        )
+                    }
                 }
             }
 
@@ -553,7 +551,7 @@ private struct RenameClipOverlay: View {
     }
 }
 
-private struct CreatePinboardOverlay: View {
+private struct NewPinboardPopoverView: View {
     let colorPresets: [String]
     let onCancel: () -> Void
     let onCreate: (String, String) -> Void
@@ -574,65 +572,44 @@ private struct CreatePinboardOverlay: View {
     }
 
     var body: some View {
-        ZStack {
-            Color.black.opacity(0.32)
-                .ignoresSafeArea()
-                .onTapGesture { onCancel() }
-
-            VStack(alignment: .leading, spacing: 12) {
-                Label("新建固定分组", systemImage: "folder.badge.plus")
-                    .font(.system(size: 13.5, weight: .semibold))
-
-                TextField("例如：常用代码、测试账号、邮箱模板", text: $name)
-                    .textFieldStyle(.roundedBorder)
-                    .focused($fieldFocused)
-                    .onSubmit {
-                        guard !trimmedName.isEmpty else { return }
-                        onCreate(trimmedName, selectedColor)
-                    }
-
-                HStack(spacing: 9) {
-                    Text("标签颜色")
-                        .font(.system(size: 11.5))
-                        .foregroundStyle(.secondary)
-                    ForEach(colorPresets, id: \.self) { hex in
-                        let color = AppColorExtractor.nsColor(fromHex: hex).map { Color(nsColor: $0) } ?? .blue
-                        Circle()
-                            .fill(color)
-                            .frame(width: 18, height: 18)
-                            .overlay(
-                                Circle()
-                                    .strokeBorder(Color.white, lineWidth: selectedColor == hex ? 2.2 : 0)
-                            )
-                            .onTapGesture { selectedColor = hex }
-                    }
+        VStack(alignment: .leading, spacing: 10) {
+            Text("新建固定分组")
+                .font(.system(size: 13, weight: .semibold))
+            TextField("例如：常用代码、邮箱模板", text: $name)
+                .textFieldStyle(.roundedBorder)
+                .frame(width: 215)
+                .focused($fieldFocused)
+                .onSubmit {
+                    guard !trimmedName.isEmpty else { return }
+                    onCreate(trimmedName, selectedColor)
                 }
-
-                HStack {
-                    Spacer()
-                    Button("取消") {
-                        onCancel()
-                    }
-                    .controlSize(.small)
-                    Button("创建") {
-                        guard !trimmedName.isEmpty else { return }
-                        onCreate(trimmedName, selectedColor)
-                    }
-                    .buttonStyle(.borderedProminent)
-                    .controlSize(.small)
-                    .disabled(trimmedName.isEmpty)
+            HStack(spacing: 8) {
+                ForEach(colorPresets, id: \.self) { hex in
+                    let color = AppColorExtractor.nsColor(fromHex: hex).map { Color(nsColor: $0) } ?? .blue
+                    Circle()
+                        .fill(color)
+                        .frame(width: 18, height: 18)
+                        .overlay(
+                            Circle()
+                                .strokeBorder(Color.white, lineWidth: selectedColor == hex ? 2 : 0)
+                        )
+                        .onTapGesture { selectedColor = hex }
                 }
             }
-            .padding(16)
-            .frame(width: 360)
-            .background(.regularMaterial)
-            .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-            .overlay(
-                RoundedRectangle(cornerRadius: 14, style: .continuous)
-                    .strokeBorder(Color.white.opacity(0.18), lineWidth: 1)
-            )
-            .shadow(color: .black.opacity(0.32), radius: 20, y: 6)
+            HStack {
+                Spacer()
+                Button("取消") {
+                    onCancel()
+                }
+                Button("创建") {
+                    guard !trimmedName.isEmpty else { return }
+                    onCreate(trimmedName, selectedColor)
+                }
+                .buttonStyle(.borderedProminent)
+                .disabled(trimmedName.isEmpty)
+            }
         }
+        .padding(14)
         .onAppear {
             DispatchQueue.main.async {
                 fieldFocused = true

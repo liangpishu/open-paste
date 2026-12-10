@@ -10,15 +10,19 @@ final class FirstMouseHostingView<Content: View>: NSHostingView<Content> {
 }
 
 /// Top-rounded frosted glass container serving as the panel's direct contentView.
-/// Using AppKit's `maskImage` cleanly clips both the behind-window vibrancy surface and window shadow
-/// to the exact top-only rounded shape so zero rectangular corner artifacts appear on light backgrounds.
+/// Renders an exact 1:1 `bounds.size` `maskImage` (avoiding `capInsets`, which macOS `NSVisualEffectView`
+/// stretches elliptically across the full width) so behind-window vibrancy and window shadow match the 18pt top corners cleanly.
 final class TopRoundedVisualEffectView: NSVisualEffectView {
+    private let topCornerRadius: CGFloat
+    private var lastMaskSize: NSSize = .zero
+
     init(frame frameRect: NSRect, topCornerRadius: CGFloat) {
+        self.topCornerRadius = topCornerRadius
         super.init(frame: frameRect)
         material = .hudWindow
         blendingMode = .behindWindow
         state = .active
-        maskImage = Self.makeTopRoundedMaskImage(radius: topCornerRadius)
+        updateMaskIfNeeded()
     }
 
     required init?(coder: NSCoder) {
@@ -29,25 +33,42 @@ final class TopRoundedVisualEffectView: NSVisualEffectView {
         true
     }
 
-    private static func makeTopRoundedMaskImage(radius: CGFloat) -> NSImage {
-        let side = radius * 2 + 4
-        let size = NSSize(width: side, height: side)
-        let image = NSImage(size: size, flipped: false) { rect in
+    override func layout() {
+        super.layout()
+        updateMaskIfNeeded()
+    }
+
+    override func setFrameSize(_ newSize: NSSize) {
+        super.setFrameSize(newSize)
+        updateMaskIfNeeded()
+    }
+
+    func updateMaskIfNeeded() {
+        let size = bounds.size
+        guard size.width > 1, size.height > 1, size != lastMaskSize else { return }
+        lastMaskSize = size
+        maskImage = Self.makeTopRoundedMaskImage(size: size, radius: topCornerRadius)
+        window?.invalidateShadow()
+    }
+
+    private static func makeTopRoundedMaskImage(size: NSSize, radius: CGFloat) -> NSImage {
+        let r = min(radius, size.width / 2, size.height / 2)
+        return NSImage(size: size, flipped: false) { rect in
             // In non-flipped AppKit coordinates, (0, 0) is bottom-left (sharp) and (w, h) is top-right (rounded).
             let path = NSBezierPath()
             path.move(to: NSPoint(x: 0, y: 0))
-            path.line(to: NSPoint(x: 0, y: rect.height - radius))
+            path.line(to: NSPoint(x: 0, y: rect.height - r))
             path.appendArc(
-                withCenter: NSPoint(x: radius, y: rect.height - radius),
-                radius: radius,
+                withCenter: NSPoint(x: r, y: rect.height - r),
+                radius: r,
                 startAngle: 180,
                 endAngle: 90,
                 clockwise: true
             )
-            path.line(to: NSPoint(x: rect.width - radius, y: rect.height))
+            path.line(to: NSPoint(x: rect.width - r, y: rect.height))
             path.appendArc(
-                withCenter: NSPoint(x: rect.width - radius, y: rect.height - radius),
-                radius: radius,
+                withCenter: NSPoint(x: rect.width - r, y: rect.height - r),
+                radius: r,
                 startAngle: 90,
                 endAngle: 0,
                 clockwise: true
@@ -58,9 +79,6 @@ final class TopRoundedVisualEffectView: NSVisualEffectView {
             path.fill()
             return true
         }
-        image.capInsets = NSEdgeInsets(top: radius, left: radius, bottom: 2, right: radius)
-        image.resizingMode = .stretch
-        return image
     }
 }
 
@@ -251,9 +269,10 @@ final class DrawerWindowController {
         globalClickMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] _ in
             Task { @MainActor in
                 guard let self, self.isVisible, let panel = self.panel else { return }
-                // Don't dismiss if a preview sheet or menu is interacting inside panel bounds
                 let mouseLoc = NSEvent.mouseLocation
-                if !panel.frame.contains(mouseLoc) {
+                // Keep drawer open when clicking inside the panel or any attached child popover window
+                let inChildWindow = panel.childWindows?.contains(where: { $0.isVisible && $0.frame.contains(mouseLoc) }) ?? false
+                if !panel.frame.contains(mouseLoc) && !inChildWindow {
                     self.hide()
                 }
             }
@@ -457,28 +476,39 @@ final class DrawerWindowController {
     }
 
     private func handleLocalKeyDown(_ event: NSEvent, appState: AppState) -> NSEvent? {
-        // 1. Never hijack keys directed at other windows (Settings, alerts, popovers)
+        let flags = event.modifierFlags.intersection([.command, .shift, .option, .control])
+        let keyCode = Int(event.keyCode)
+
+        // 1. Respect active IME composition (Chinese Pinyin / Japanese / Korean) in panel or popover:
+        //    never steal Space, Enter, Esc, Arrows, or Backspace while marked text is active.
+        let activeTextView = (event.window?.firstResponder as? NSTextView) ?? (panel?.firstResponder as? NSTextView)
+        if let activeTextView, activeTextView.hasMarkedText() {
+            return event
+        }
+
+        // 2. While the "New Pinboard" popover is open (whether events arrive via panel or child NSPopoverWindow):
+        //    Esc closes only the popover, Cmd+A/C/X/V/Z edits text, and all other keys go untouched to the TextField!
+        if appState.isCreatingPinboard {
+            if keyCode == kVK_Escape {
+                appState.isCreatingPinboard = false
+                return nil
+            }
+            if let activeTextView,
+               handleStandardTextEditShortcut(textView: activeTextView, flags: flags, keyCode: keyCode) {
+                return nil
+            }
+            return event
+        }
+
+        // 3. Never hijack keys directed at other windows (Settings, alerts, etc.)
         if event.window != panel {
             return event
         }
 
-        let flags = event.modifierFlags.intersection([.command, .shift, .option, .control])
-        let keyCode = Int(event.keyCode)
-
-        // 2. Respect active IME composition (e.g. Chinese Pinyin / Japanese / Korean):
-        //    never steal Space, Enter, Esc, Arrows, or Backspace while marked text is active.
-        if let textView = panel?.firstResponder as? NSTextView, textView.hasMarkedText() {
-            return event
-        }
-
-        // 3. Esc: close active modal overlay -> clear search -> close drawer
+        // 4. Esc: close active modal overlay -> clear search -> close drawer
         if keyCode == kVK_Escape {
             if appState.deletingPinboard != nil {
                 appState.deletingPinboard = nil
-                return nil
-            }
-            if appState.isCreatingPinboard {
-                appState.isCreatingPinboard = false
                 return nil
             }
             if appState.renamingItem != nil {
@@ -498,15 +528,13 @@ final class DrawerWindowController {
             return nil
         }
 
-        // 4. Delete-pinboard confirmation overlay is strictly modal (block all other keys)
+        // 5. Delete-pinboard confirmation overlay is strictly modal (block all other keys)
         if appState.deletingPinboard != nil {
             return nil
         }
 
-        // 5. Inline text-input modal overlays (Create Pinboard / Rename Clip):
-        //    only route Cmd+A/C/X/V/Z to the active TextView; pass ALL other keys (Space, Enter,
-        //    Arrows, Backspace, Cmd+Backspace, Cmd+1-9, Cmd+F, letters) untouched to the TextField!
-        if appState.isCreatingPinboard || appState.renamingItem != nil {
+        // 6. Inline rename overlay: route Cmd+A/C/X/V/Z; pass all other keys untouched to its TextField
+        if appState.renamingItem != nil {
             if let textView = panel?.firstResponder as? NSTextView,
                handleStandardTextEditShortcut(textView: textView, flags: flags, keyCode: keyCode) {
                 return nil
@@ -514,7 +542,7 @@ final class DrawerWindowController {
             return event
         }
 
-        // 6. Quick Preview overlay is active:
+        // 7. Quick Preview overlay is active:
         //    Space closes; Enter / ⇧Enter pastes previewed item; ⌘C/⌘A copy selectable preview text; block stray shortcuts.
         if let previewItem = appState.previewingItem {
             if flags.isEmpty && keyCode == kVK_Space {
