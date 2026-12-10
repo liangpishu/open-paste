@@ -558,18 +558,44 @@ private struct NewPinboardPopoverView: View {
 
     @State private var name: String = ""
     @State private var selectedColor: String
+    @State private var showCustomPicker: Bool = false
+    @State private var hue: Double = 0.58
+    @State private var saturation: Double = 0.76
+    @State private var brightness: Double = 0.96
+    @State private var hexInput: String
     @FocusState private var fieldFocused: Bool
 
     init(colorPresets: [String], onCancel: @escaping () -> Void, onCreate: @escaping (String, String) -> Void) {
         self.colorPresets = colorPresets
         self.onCancel = onCancel
         self.onCreate = onCreate
-        _selectedColor = State(initialValue: colorPresets.first ?? "#3B82F6")
+        let initial = colorPresets.first ?? "#3B82F6"
+        _selectedColor = State(initialValue: initial)
+        _hexInput = State(initialValue: initial)
+        if let hsb = Self.hexToHSB(initial) {
+            _hue = State(initialValue: hsb.h)
+            _saturation = State(initialValue: hsb.s)
+            _brightness = State(initialValue: hsb.b)
+        }
     }
 
     private var trimmedName: String {
         name.trimmingCharacters(in: .whitespacesAndNewlines)
     }
+
+    private var isCustomColorActive: Bool {
+        !colorPresets.contains(where: { $0.caseInsensitiveCompare(selectedColor) == .orderedSame })
+    }
+
+    private static let rainbowColors: [Color] = [
+        Color(hue: 0.0 / 6.0, saturation: 1.0, brightness: 1.0),
+        Color(hue: 1.0 / 6.0, saturation: 1.0, brightness: 1.0),
+        Color(hue: 2.0 / 6.0, saturation: 1.0, brightness: 1.0),
+        Color(hue: 3.0 / 6.0, saturation: 1.0, brightness: 1.0),
+        Color(hue: 4.0 / 6.0, saturation: 1.0, brightness: 1.0),
+        Color(hue: 5.0 / 6.0, saturation: 1.0, brightness: 1.0),
+        Color(hue: 6.0 / 6.0, saturation: 1.0, brightness: 1.0)
+    ]
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -577,25 +603,71 @@ private struct NewPinboardPopoverView: View {
                 .font(.system(size: 13, weight: .semibold))
             TextField("例如：常用代码、邮箱模板", text: $name)
                 .textFieldStyle(.roundedBorder)
-                .frame(width: 215)
+                .frame(width: 224)
                 .focused($fieldFocused)
                 .onSubmit {
                     guard !trimmedName.isEmpty else { return }
                     onCreate(trimmedName, selectedColor)
                 }
+
             HStack(spacing: 8) {
                 ForEach(colorPresets, id: \.self) { hex in
                     let color = AppColorExtractor.nsColor(fromHex: hex).map { Color(nsColor: $0) } ?? .blue
+                    let isSelected = selectedColor.caseInsensitiveCompare(hex) == .orderedSame
                     Circle()
                         .fill(color)
                         .frame(width: 18, height: 18)
                         .overlay(
                             Circle()
-                                .strokeBorder(Color.white, lineWidth: selectedColor == hex ? 2 : 0)
+                                .strokeBorder(Color.white, lineWidth: isSelected ? 2 : 0)
                         )
-                        .onTapGesture { selectedColor = hex }
+                        .onTapGesture {
+                            selectPreset(hex)
+                        }
                 }
+
+                // Rainbow custom color picker toggle at the end of the presets
+                Button {
+                    withAnimation(.easeInOut(duration: 0.16)) {
+                        showCustomPicker.toggle()
+                    }
+                } label: {
+                    ZStack {
+                        Circle()
+                            .fill(
+                                AngularGradient(
+                                    gradient: Gradient(colors: Self.rainbowColors),
+                                    center: .center
+                                )
+                            )
+                            .frame(width: 18, height: 18)
+
+                        if isCustomColorActive || showCustomPicker {
+                            let activeColor = AppColorExtractor.nsColor(fromHex: selectedColor).map { Color(nsColor: $0) }
+                                ?? Color(hue: hue, saturation: saturation, brightness: brightness)
+                            Circle()
+                                .fill(activeColor)
+                                .frame(width: 12, height: 12)
+                                .overlay(
+                                    Circle()
+                                        .strokeBorder(Color.white, lineWidth: 1.5)
+                                )
+                        } else {
+                            Circle()
+                                .fill(Color(nsColor: .windowBackgroundColor))
+                                .frame(width: 7, height: 7)
+                        }
+                    }
+                }
+                .buttonStyle(.plain)
+                .help("自定义颜色")
             }
+
+            if showCustomPicker {
+                customColorPickerPanel
+                    .transition(.opacity.combined(with: .move(edge: .top)))
+            }
+
             HStack {
                 Spacer()
                 Button("取消") {
@@ -615,6 +687,196 @@ private struct NewPinboardPopoverView: View {
                 fieldFocused = true
             }
         }
+    }
+
+    private var customColorPickerPanel: some View {
+        let currentColor = Color(hue: hue, saturation: saturation, brightness: brightness)
+        return VStack(spacing: 8) {
+            // 2D Saturation × Brightness color pad
+            GeometryReader { geo in
+                let w = max(1, geo.size.width)
+                let h = max(1, geo.size.height)
+                ZStack {
+                    Color(hue: hue, saturation: 1, brightness: 1)
+                    LinearGradient(colors: [.white, .clear], startPoint: .leading, endPoint: .trailing)
+                    LinearGradient(colors: [.clear, .black], startPoint: .top, endPoint: .bottom)
+
+                    Circle()
+                        .fill(currentColor)
+                        .frame(width: 12, height: 12)
+                        .overlay(
+                            Circle()
+                                .strokeBorder(Color.white, lineWidth: 2)
+                        )
+                        .shadow(color: .black.opacity(0.45), radius: 2, y: 1)
+                        .position(
+                            x: min(max(0, saturation * w), w),
+                            y: min(max(0, (1.0 - brightness) * h), h)
+                        )
+                }
+                .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .strokeBorder(Color.primary.opacity(0.14), lineWidth: 0.8)
+                )
+                .contentShape(Rectangle())
+                .gesture(
+                    DragGesture(minimumDistance: 0)
+                        .onChanged { value in
+                            saturation = min(max(0, value.location.x / w), 1)
+                            brightness = min(max(0, 1.0 - value.location.y / h), 1)
+                            syncHexFromHSB()
+                        }
+                )
+            }
+            .frame(width: 224, height: 108)
+
+            // Hue rainbow slider
+            GeometryReader { geo in
+                let w = max(1, geo.size.width)
+                ZStack {
+                    Capsule()
+                        .fill(
+                            LinearGradient(
+                                gradient: Gradient(colors: Self.rainbowColors),
+                                startPoint: .leading,
+                                endPoint: .trailing
+                            )
+                        )
+                        .frame(height: 11)
+                        .overlay(
+                            Capsule()
+                                .strokeBorder(Color.primary.opacity(0.14), lineWidth: 0.7)
+                        )
+
+                    Circle()
+                        .fill(Color(hue: hue, saturation: 1, brightness: 1))
+                        .frame(width: 14, height: 14)
+                        .overlay(
+                            Circle()
+                                .strokeBorder(Color.white, lineWidth: 2)
+                        )
+                        .shadow(color: .black.opacity(0.35), radius: 2, y: 1)
+                        .position(
+                            x: min(max(7, hue * w), w - 7),
+                            y: geo.size.height / 2
+                        )
+                }
+                .contentShape(Rectangle())
+                .gesture(
+                    DragGesture(minimumDistance: 0)
+                        .onChanged { value in
+                            hue = min(max(0, value.location.x / w), 0.9999)
+                            syncHexFromHSB()
+                        }
+                )
+            }
+            .frame(width: 224, height: 16)
+
+            // Live swatch + editable #HEX input
+            HStack(spacing: 8) {
+                RoundedRectangle(cornerRadius: 5, style: .continuous)
+                    .fill(currentColor)
+                    .frame(width: 22, height: 22)
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 5, style: .continuous)
+                            .strokeBorder(Color.primary.opacity(0.16), lineWidth: 0.8)
+                    )
+
+                TextField("#3B82F6", text: $hexInput)
+                    .textFieldStyle(.roundedBorder)
+                    .font(.system(size: 11.5, design: .monospaced))
+                    .onChange(of: hexInput) { _, newValue in
+                        applyTypedHex(newValue)
+                    }
+                    .onSubmit {
+                        guard !trimmedName.isEmpty else { return }
+                        onCreate(trimmedName, selectedColor)
+                    }
+            }
+            .frame(width: 224)
+        }
+        .padding(.top, 2)
+    }
+
+    private func selectPreset(_ hex: String) {
+        selectedColor = hex
+        hexInput = hex
+        if let hsb = Self.hexToHSB(hex) {
+            hue = hsb.h
+            saturation = hsb.s
+            brightness = hsb.b
+        }
+    }
+
+    private func syncHexFromHSB() {
+        let hex = Self.hsbToHex(hue: hue, saturation: saturation, brightness: brightness)
+        selectedColor = hex
+        if hexInput.caseInsensitiveCompare(hex) != .orderedSame {
+            hexInput = hex
+        }
+    }
+
+    private func applyTypedHex(_ raw: String) {
+        let cleaned = raw.trimmingCharacters(in: CharacterSet(charactersIn: "# \t\n")).uppercased()
+        guard cleaned.count == 6,
+              cleaned.unicodeScalars.allSatisfy({ CharacterSet(charactersIn: "0123456789ABCDEF").contains($0) }) else {
+            return
+        }
+        let normalized = "#\(cleaned)"
+        selectedColor = normalized
+        if let hsb = Self.hexToHSB(normalized) {
+            hue = hsb.h
+            saturation = hsb.s
+            brightness = hsb.b
+        }
+    }
+
+    private static func hsbToHex(hue: Double, saturation: Double, brightness: Double) -> String {
+        let h = min(max(0, hue), 1) * 6.0
+        let s = min(max(0, saturation), 1)
+        let v = min(max(0, brightness), 1)
+        let c = v * s
+        let x = c * (1.0 - abs(h.truncatingRemainder(dividingBy: 2.0) - 1.0))
+        let m = v - c
+        let (r1, g1, b1): (Double, Double, Double) = switch Int(floor(h)) % 6 {
+        case 0: (c, x, 0)
+        case 1: (x, c, 0)
+        case 2: (0, c, x)
+        case 3: (0, x, c)
+        case 4: (x, 0, c)
+        default: (c, 0, x)
+        }
+        let r = Int(round(min(1, max(0, r1 + m)) * 255))
+        let g = Int(round(min(1, max(0, g1 + m)) * 255))
+        let b = Int(round(min(1, max(0, b1 + m)) * 255))
+        return String(format: "#%02X%02X%02X", r, g, b)
+    }
+
+    private static func hexToHSB(_ hex: String) -> (h: Double, s: Double, b: Double)? {
+        let cleaned = hex.trimmingCharacters(in: CharacterSet(charactersIn: "# "))
+        guard cleaned.count == 6, let value = UInt64(cleaned, radix: 16) else { return nil }
+        let r = Double((value >> 16) & 0xFF) / 255.0
+        let g = Double((value >> 8) & 0xFF) / 255.0
+        let b = Double(value & 0xFF) / 255.0
+        let maxC = max(r, g, b)
+        let minC = min(r, g, b)
+        let delta = maxC - minC
+
+        var h = 0.0
+        if delta > 0 {
+            if maxC == r {
+                h = ((g - b) / delta).truncatingRemainder(dividingBy: 6.0)
+            } else if maxC == g {
+                h = ((b - r) / delta) + 2.0
+            } else {
+                h = ((r - g) / delta) + 4.0
+            }
+            h /= 6.0
+            if h < 0 { h += 1.0 }
+        }
+        let s = maxC == 0 ? 0 : delta / maxC
+        return (h, s, maxC)
     }
 }
 
