@@ -47,7 +47,9 @@ private struct ClipRecord: Codable, FetchableRecord, MutablePersistableRecord {
     var link_host: String?
     var custom_title: String?
     var link_title: String?
+    var link_description: String?
     var link_favicon_blob: String?
+    var link_image_blob: String?
     var source_app_bundle_id: String?
     var source_app_name: String?
     var source_app_color_hex: String?
@@ -60,7 +62,7 @@ private struct ClipRecord: Codable, FetchableRecord, MutablePersistableRecord {
     }
 
     var allBlobPaths: [String] {
-        [plain_text_blob, rtf_blob, html_blob, image_blob, thumbnail_blob, link_favicon_blob].compactMap { $0 }
+        [plain_text_blob, rtf_blob, html_blob, image_blob, thumbnail_blob, link_favicon_blob, link_image_blob].compactMap { $0 }
     }
 
     func toModel() -> ClipItem {
@@ -93,7 +95,9 @@ private struct ClipRecord: Codable, FetchableRecord, MutablePersistableRecord {
             linkHost: link_host,
             customTitle: custom_title,
             linkTitle: link_title,
+            linkDescription: link_description,
             linkFaviconBlob: link_favicon_blob,
+            linkImageBlob: link_image_blob,
             sourceAppBundleID: source_app_bundle_id,
             sourceAppName: source_app_name,
             sourceAppColorHex: source_app_color_hex,
@@ -219,6 +223,38 @@ public final class DatabaseManager: @unchecked Sendable {
             FROM clips;
             """)
         }
+
+        migrator.registerMigration("v4_link_og_description_and_image") { db in
+            let existingCols = Set(try db.columns(in: "clips").map(\.name))
+            if !existingCols.contains("link_description") {
+                try db.execute(sql: "ALTER TABLE clips ADD COLUMN link_description TEXT;")
+            }
+            if !existingCols.contains("link_image_blob") {
+                try db.execute(sql: "ALTER TABLE clips ADD COLUMN link_image_blob TEXT;")
+            }
+            try db.execute(sql: """
+            DROP TABLE IF EXISTS clips_fts;
+            CREATE VIRTUAL TABLE clips_fts USING fts5(
+                searchable_text,
+                source_app_name,
+                file_names,
+                custom_title,
+                link_title,
+                link_description,
+                tokenize='unicode61'
+            );
+            INSERT INTO clips_fts (rowid, searchable_text, source_app_name, file_names, custom_title, link_title, link_description)
+            SELECT
+                id,
+                COALESCE(plain_text_inline, preview_text, ''),
+                COALESCE(source_app_name, ''),
+                COALESCE(files_json, ''),
+                COALESCE(custom_title, ''),
+                COALESCE(link_title, ''),
+                COALESCE(link_description, '')
+            FROM clips;
+            """)
+        }
         return migrator
     }
 
@@ -291,7 +327,9 @@ public final class DatabaseManager: @unchecked Sendable {
                 link_host: draft.linkHost,
                 custom_title: draft.customTitle,
                 link_title: draft.linkTitle,
+                link_description: draft.linkDescription,
                 link_favicon_blob: draft.linkFaviconBlob,
+                link_image_blob: draft.linkImageBlob,
                 source_app_bundle_id: draft.sourceAppBundleID,
                 source_app_name: draft.sourceAppName,
                 source_app_color_hex: draft.sourceAppColorHex,
@@ -304,14 +342,15 @@ public final class DatabaseManager: @unchecked Sendable {
             let newID = record.id ?? db.lastInsertedRowID
             let fileNames = draft.fileEntries.map(\.name).joined(separator: " ")
             try db.execute(
-                sql: "INSERT INTO clips_fts (rowid, searchable_text, source_app_name, file_names, custom_title, link_title) VALUES (?, ?, ?, ?, ?, ?)",
+                sql: "INSERT INTO clips_fts (rowid, searchable_text, source_app_name, file_names, custom_title, link_title, link_description) VALUES (?, ?, ?, ?, ?, ?, ?)",
                 arguments: [
                     newID,
                     draft.searchableText,
                     draft.sourceAppName ?? "",
                     fileNames,
                     draft.customTitle ?? "",
-                    draft.linkTitle ?? ""
+                    draft.linkTitle ?? "",
+                    draft.linkDescription ?? ""
                 ]
             )
 
@@ -329,19 +368,37 @@ public final class DatabaseManager: @unchecked Sendable {
         }
     }
 
-    public func updateLinkMetadata(clipID: Int64, linkTitle: String?, faviconBlob: String?) throws -> String? {
+    public func updateLinkMetadata(
+        clipID: Int64,
+        linkTitle: String?,
+        linkDescription: String? = nil,
+        faviconBlob: String?,
+        imageBlob: String? = nil
+    ) throws -> [String] {
         try dbPool.write { db in
             let cleanedTitle = linkTitle?.trimmingCharacters(in: .whitespacesAndNewlines)
             let finalTitle = (cleanedTitle?.isEmpty == false) ? cleanedTitle : nil
-            let oldFavicon = try String.fetchOne(db, sql: "SELECT link_favicon_blob FROM clips WHERE id = ?", arguments: [clipID])
+            let cleanedDesc = linkDescription?.trimmingCharacters(in: .whitespacesAndNewlines)
+            let finalDesc = (cleanedDesc?.isEmpty == false) ? cleanedDesc : nil
+
+            let row = try Row.fetchOne(
+                db,
+                sql: "SELECT link_favicon_blob, link_image_blob FROM clips WHERE id = ?",
+                arguments: [clipID]
+            )
+            let oldFavicon: String? = row?["link_favicon_blob"]
+            let oldImage: String? = row?["link_image_blob"]
+
             try db.execute(
                 sql: """
                 UPDATE clips
                 SET link_title = COALESCE(?, link_title),
-                    link_favicon_blob = COALESCE(?, link_favicon_blob)
+                    link_description = COALESCE(?, link_description),
+                    link_favicon_blob = COALESCE(?, link_favicon_blob),
+                    link_image_blob = COALESCE(?, link_image_blob)
                 WHERE id = ?
                 """,
-                arguments: [finalTitle, faviconBlob, clipID]
+                arguments: [finalTitle, finalDesc, faviconBlob, imageBlob, clipID]
             )
             if let finalTitle {
                 try db.execute(
@@ -349,10 +406,21 @@ public final class DatabaseManager: @unchecked Sendable {
                     arguments: [finalTitle, clipID]
                 )
             }
-            if let faviconBlob, let oldFavicon, oldFavicon != faviconBlob {
-                return oldFavicon
+            if let finalDesc {
+                try db.execute(
+                    sql: "UPDATE clips_fts SET link_description = ? WHERE rowid = ?",
+                    arguments: [finalDesc, clipID]
+                )
             }
-            return nil
+
+            var obsoleteBlobs: [String] = []
+            if let faviconBlob, let oldFavicon, oldFavicon != faviconBlob {
+                obsoleteBlobs.append(oldFavicon)
+            }
+            if let imageBlob, let oldImage, oldImage != imageBlob {
+                obsoleteBlobs.append(oldImage)
+            }
+            return obsoleteBlobs
         }
     }
 
@@ -455,10 +523,11 @@ public final class DatabaseManager: @unchecked Sendable {
                     OR c.color_hex LIKE ? ESCAPE '\\'
                     OR c.custom_title LIKE ? ESCAPE '\\'
                     OR c.link_title LIKE ? ESCAPE '\\'
+                    OR c.link_description LIKE ? ESCAPE '\\'
                 )
                 """)
                 args.append(ftsQuery)
-                for _ in 0..<8 {
+                for _ in 0..<9 {
                     args.append(likePattern)
                 }
             } else {
@@ -472,9 +541,10 @@ public final class DatabaseManager: @unchecked Sendable {
                     OR c.color_hex LIKE ? ESCAPE '\\'
                     OR c.custom_title LIKE ? ESCAPE '\\'
                     OR c.link_title LIKE ? ESCAPE '\\'
+                    OR c.link_description LIKE ? ESCAPE '\\'
                 )
                 """)
-                for _ in 0..<8 {
+                for _ in 0..<9 {
                     args.append(likePattern)
                 }
             }

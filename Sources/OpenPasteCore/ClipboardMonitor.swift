@@ -508,9 +508,9 @@ public final class ClipboardMonitor: @unchecked Sendable {
             DispatchQueue.main.async { [weak self] in
                 self?.onClipCaptured?(existing)
             }
-            // Backfill metadata for pre-v1.1 links or previously failed link fetches
+            // Backfill metadata for pre-v1.1 links or links missing OG details
             if existing.kind == .link && settings.fetchLinkMetadata
-                && existing.linkTitle == nil && existing.linkFaviconBlob == nil {
+                && (existing.linkTitle == nil || (existing.linkDescription == nil && existing.linkImageBlob == nil)) {
                 fetchAndStoreLinkMetadata(urlString: plainText, clipID: existing.id, allowPrivateOrSensitive: false)
             }
             return
@@ -589,7 +589,7 @@ public final class ClipboardMonitor: @unchecked Sendable {
     ) {
         LinkMetadataFetcher.shared.fetch(urlString: urlString, allowPrivateOrSensitive: allowPrivateOrSensitive) { [weak self] metadata in
             guard let self else { return }
-            guard let metadata, metadata.title != nil || metadata.faviconPNGData != nil else {
+            guard let metadata, metadata.hasAnyMetadata else {
                 if let completion {
                     DispatchQueue.main.async { completion(false) }
                 }
@@ -600,13 +600,19 @@ public final class ClipboardMonitor: @unchecked Sendable {
                 if let pngData = metadata.faviconPNGData {
                     faviconBlob = try? self.blobStorage.saveData(pngData, ext: "png")
                 }
-                let oldFavicon = try? self.database.updateLinkMetadata(
+                var imageBlob: String?
+                if let previewPNG = metadata.previewImagePNGData {
+                    imageBlob = try? self.blobStorage.saveData(previewPNG, ext: "png")
+                }
+                let obsoleteBlobs = (try? self.database.updateLinkMetadata(
                     clipID: clipID,
                     linkTitle: metadata.title,
-                    faviconBlob: faviconBlob
-                )
-                if let oldFavicon {
-                    self.blobStorage.delete(relativePaths: [oldFavicon])
+                    linkDescription: metadata.description,
+                    faviconBlob: faviconBlob,
+                    imageBlob: imageBlob
+                )) ?? []
+                if !obsoleteBlobs.isEmpty {
+                    self.blobStorage.delete(relativePaths: obsoleteBlobs)
                 }
                 DispatchQueue.main.async {
                     self.onLinkMetadataUpdated?(clipID)

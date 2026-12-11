@@ -635,6 +635,84 @@ func testSoundEffectsSynthesisAndSettingsPersistence() throws {
     try assertEqual(SettingsStore(defaults: testDefaults).soundEffectStyle, .appleCrisp)
 }
 
+func testOpenGraphParserAndDatabaseDescriptionAndImageLifecycle() throws {
+    let html1 = """
+    <html><head>
+      <title>Fallback Title</title>
+      <meta property="og:title" content="MediAsas &amp; Kaotim" />
+      <meta content="Essential medical protection from RM54/month &mdash; Cashless&#39;s best." property="og:description" />
+      <meta property="og:image" content="/assets/og-cover.jpg" />
+    </head><body>ignored</body></html>
+    """
+    let parsed1 = LinkMetadataFetcher.parseOpenGraph(
+        from: html1,
+        baseURL: URL(string: "https://uat3-mediasas.kaotim.my/getquote/abc")
+    )
+    try assertEqual(parsed1.title, "MediAsas & Kaotim")
+    try assertEqual(parsed1.description, "Essential medical protection from RM54/month — Cashless's best.")
+    try assertEqual(parsed1.imageURL?.absoluteString, "https://uat3-mediasas.kaotim.my/assets/og-cover.jpg")
+
+    let html2 = """
+    <html><head>
+      <title>Plain &quot;Docs&quot;</title>
+      <meta name="description" content="Standard meta description fallback" />
+    </head></html>
+    """
+    let parsed2 = LinkMetadataFetcher.parseOpenGraph(from: html2, baseURL: URL(string: "https://example.org/docs"))
+    try assertEqual(parsed2.title, "Plain \"Docs\"")
+    try assertEqual(parsed2.description, "Standard meta description fallback")
+    try assertEqual(parsed2.imageURL, nil)
+
+    // Verify DB v4 link_description FTS search + overwrite + obsolete og:image blob cleanup
+    let (tempDir, blobs, db) = try makeSandbox()
+    defer { try? FileManager.default.removeItem(at: tempDir) }
+
+    let (clip, _) = try db.insertClip(
+        ClipDraft(
+            kind: .link,
+            contentHash: ContentClassifier.sha256Hex("og-db-test"),
+            previewText: "https://uat3-mediasas.kaotim.my/getquote/123",
+            searchableText: "https://uat3-mediasas.kaotim.my/getquote/123",
+            plainTextInline: "https://uat3-mediasas.kaotim.my/getquote/123",
+            linkHost: "uat3-mediasas.kaotim.my"
+        ),
+        maxHistoryCount: 100
+    )
+
+    let fav1 = try blobs.saveData(Data([0x89, 0x50, 0x4E, 0x47, 0x01]), ext: "png")
+    let img1 = try blobs.saveData(Data([0x89, 0x50, 0x4E, 0x47, 0x02]), ext: "png")
+    let obsolete1 = try db.updateLinkMetadata(
+        clipID: clip.id,
+        linkTitle: "MediAsas by Kaotim",
+        linkDescription: "Essential medical protection from RM54",
+        faviconBlob: fav1,
+        imageBlob: img1
+    )
+    try assertEqual(obsolete1, [])
+
+    let byDesc = try db.fetchClips(query: "RM54")
+    try assertEqual(byDesc.count, 1)
+    try assertEqual(byDesc.first?.linkDescription, "Essential medical protection from RM54")
+    try assertEqual(byDesc.first?.linkImageBlob, img1)
+
+    // Refresh description + image -> old description disappears from FTS and old image blob is returned for cleanup
+    let img2 = try blobs.saveData(Data([0x89, 0x50, 0x4E, 0x47, 0x03]), ext: "png")
+    let obsolete2 = try db.updateLinkMetadata(
+        clipID: clip.id,
+        linkTitle: nil,
+        linkDescription: "Updated Cashless Admission Coverage",
+        faviconBlob: nil,
+        imageBlob: img2
+    )
+    try assertEqual(obsolete2, [img1])
+    try assertEqual(try db.fetchClips(query: "RM54").count, 0, "Stale OG description must not remain in FTS")
+    try assertEqual(try db.fetchClips(query: "Cashless").count, 1)
+
+    let deletedBlobs = try db.deleteClip(id: clip.id)
+    try assertTrue(deletedBlobs.contains(fav1))
+    try assertTrue(deletedBlobs.contains(img2))
+}
+
 let suite: [(String, () throws -> Void)] = [
     ("Content classification", testContentClassification),
     ("SQLite insert, FTS5 + CJK search, dedup, delete", testDatabaseInsertSearchDeduplicateAndDelete),
@@ -649,7 +727,8 @@ let suite: [(String, () throws -> Void)] = [
     ("FTS5 title rename and clear leaves zero stale matches", testFTSTitleOverwriteAndClearLeavesZeroStaleMatches),
     ("Deleting pinboard refreshes clip updated_at for retention grace", testDeletePinboardRefreshesUpdatedAtForGraceWindow),
     ("Link metadata skips private LAN, credentials, and sensitive token URLs", testLinkMetadataPrivateAndSensitiveURLFiltering),
-    ("SoundEffects WAV synthesis, NSSound decode, and settings persistence", testSoundEffectsSynthesisAndSettingsPersistence)
+    ("SoundEffects WAV synthesis, NSSound decode, and settings persistence", testSoundEffectsSynthesisAndSettingsPersistence),
+    ("OpenGraph HTML parser and v4 link description/image DB lifecycle", testOpenGraphParserAndDatabaseDescriptionAndImageLifecycle)
 ]
 
 var passed = 0

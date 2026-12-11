@@ -102,7 +102,9 @@ public struct ClipDraft: Sendable {
     public var linkHost: String?
     public var customTitle: String?
     public var linkTitle: String?
+    public var linkDescription: String?
     public var linkFaviconBlob: String?
+    public var linkImageBlob: String?
     public var sourceAppBundleID: String?
     public var sourceAppName: String?
     public var sourceAppColorHex: String?
@@ -128,7 +130,9 @@ public struct ClipDraft: Sendable {
         linkHost: String? = nil,
         customTitle: String? = nil,
         linkTitle: String? = nil,
+        linkDescription: String? = nil,
         linkFaviconBlob: String? = nil,
+        linkImageBlob: String? = nil,
         sourceAppBundleID: String? = nil,
         sourceAppName: String? = nil,
         sourceAppColorHex: String? = nil,
@@ -153,7 +157,9 @@ public struct ClipDraft: Sendable {
         self.linkHost = linkHost
         self.customTitle = customTitle
         self.linkTitle = linkTitle
+        self.linkDescription = linkDescription
         self.linkFaviconBlob = linkFaviconBlob
+        self.linkImageBlob = linkImageBlob
         self.sourceAppBundleID = sourceAppBundleID
         self.sourceAppName = sourceAppName
         self.sourceAppColorHex = sourceAppColorHex
@@ -181,7 +187,9 @@ public struct ClipItem: Identifiable, Hashable, Sendable {
     public let linkHost: String?
     public var customTitle: String?
     public var linkTitle: String?
+    public var linkDescription: String?
     public var linkFaviconBlob: String?
+    public var linkImageBlob: String?
     public let sourceAppBundleID: String?
     public let sourceAppName: String?
     public let sourceAppColorHex: String?
@@ -209,7 +217,9 @@ public struct ClipItem: Identifiable, Hashable, Sendable {
         linkHost: String?,
         customTitle: String? = nil,
         linkTitle: String? = nil,
+        linkDescription: String? = nil,
         linkFaviconBlob: String? = nil,
+        linkImageBlob: String? = nil,
         sourceAppBundleID: String?,
         sourceAppName: String?,
         sourceAppColorHex: String?,
@@ -236,7 +246,9 @@ public struct ClipItem: Identifiable, Hashable, Sendable {
         self.linkHost = linkHost
         self.customTitle = customTitle
         self.linkTitle = linkTitle
+        self.linkDescription = linkDescription
         self.linkFaviconBlob = linkFaviconBlob
+        self.linkImageBlob = linkImageBlob
         self.sourceAppBundleID = sourceAppBundleID
         self.sourceAppName = sourceAppName
         self.sourceAppColorHex = sourceAppColorHex
@@ -250,7 +262,7 @@ public struct ClipItem: Identifiable, Hashable, Sendable {
     }
 
     public var allBlobPaths: [String] {
-        [plainTextBlob, rtfBlob, htmlBlob, imageBlob, thumbnailBlob, linkFaviconBlob].compactMap { $0 }
+        [plainTextBlob, rtfBlob, htmlBlob, imageBlob, thumbnailBlob, linkFaviconBlob, linkImageBlob].compactMap { $0 }
     }
 
     public var accentColorHex: String {

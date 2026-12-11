@@ -6,6 +6,19 @@
 
 ## 2026-12-11
 
+### Feat — v1.2.3：补齐完整 OpenGraph 链接预览（`og:description` 摘要 + `og:image` 封面缩略图）
+
+- `Sources/OpenPasteCore/LinkMetadataFetcher.swift`：
+  - 提取苹果 `LPMetadataProvider` 的 `imageProvider`（缩至 180px 紧凑 PNG），并并行发起轻量无 Cookie HTML `<head>` 解析（自动拦截跳转至私网的重定向），补齐 `og:description` / `twitter:description` / `meta[name=description]` 摘要及 `og:image` 兜底下载与 HTML 实体解码。
+- `Sources/OpenPasteCore/Models.swift`、`DatabaseManager.swift`、`ClipboardMonitor.swift`：
+  - 新增 GRDB 无损迁移 `v4_link_og_description_and_image`（新增 `link_description`、`link_image_blob` 列，并将 `link_description` 纳入 FTS5 可搜索列）；
+  - 更新 `updateLinkMetadata` 返回所有被替换的旧 blob 路径以便自动清理；去重命中缺少 OG 摘要/封面图的链接时自动补抓，删除卡片同步回收封面缩略图。
+- `Sources/OpenPaste/ClipCardView.swift`：
+  - 统一链接卡片为「域名胶囊 + 左文（标题+摘要）右图（`56×56` 圆角封面缩略图）+ 底部单行截断路径」排版，异步后台解码 Favicon 与封面图，零主线程卡顿；
+  - `OpenPasteSelfTest` 新增 OpenGraph HTML 解析（双向属性顺序、实体解码、相对路径补全）与 `v4` 摘要搜索/旧图回收回归测试。
+
+---
+
 ### Perf — v1.2.2：120Hz GPU CoreAnimation 丝滑抽屉动画与启动静默预热
 
 - `Sources/OpenPaste/DrawerPanel.swift`：

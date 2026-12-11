@@ -32,12 +32,13 @@ struct ClipCardView: View, Equatable {
     @State private var lastTapDate: Date = .distantPast
     @State private var asyncThumbnail: NSImage?
     @State private var asyncFavicon: NSImage?
+    @State private var asyncLinkImage: NSImage?
     @State private var asyncRichText: NSAttributedString?
     @State private var asyncFileIcon: NSImage?
     @State private var asyncMissingFileCount: Int = 0
 
     private var assetTaskID: String {
-        "\(item.id)-\(item.thumbnailBlob ?? "")-\(item.linkFaviconBlob ?? "")-\(colorScheme == .dark ? "d" : "l")"
+        "\(item.id)-\(item.thumbnailBlob ?? "")-\(item.linkFaviconBlob ?? "")-\(item.linkImageBlob ?? "")-\(colorScheme == .dark ? "d" : "l")"
     }
 
     private var headerAccentHex: String { item.accentColorHex }
@@ -375,6 +376,9 @@ struct ClipCardView: View, Equatable {
 
     private var linkCardBody: some View {
         let cachedFavicon = item.linkFaviconBlob.flatMap { blobStorage.cachedThumbnailIfLoaded(relativePath: $0) } ?? asyncFavicon
+        let cachedLinkImage = item.linkImageBlob.flatMap { blobStorage.cachedThumbnailIfLoaded(relativePath: $0) } ?? asyncLinkImage
+        let hasTitle = item.linkTitle?.isEmpty == false
+        let hasDescription = item.linkDescription?.isEmpty == false
 
         return VStack(alignment: .leading, spacing: 7) {
             if let host = item.linkHost {
@@ -397,32 +401,85 @@ struct ClipCardView: View, Equatable {
                         .lineLimit(1)
                 }
                 .padding(.horizontal, 8)
-                .padding(.vertical, 4)
+                .padding(.vertical, 3.5)
                 .background(Color.accentColor.opacity(0.12))
                 .clipShape(Capsule())
             }
 
-            if let linkTitle = item.linkTitle, !linkTitle.isEmpty {
-                Text(linkTitle)
-                    .font(.system(size: 12.8, weight: .semibold))
-                    .foregroundStyle(.primary)
-                    .lineSpacing(2)
-                    .lineLimit(3)
-                    .multilineTextAlignment(.leading)
+            if hasTitle || hasDescription {
+                HStack(alignment: .top, spacing: 9) {
+                    VStack(alignment: .leading, spacing: 3.5) {
+                        if let linkTitle = item.linkTitle, !linkTitle.isEmpty {
+                            Text(linkTitle)
+                                .font(.system(size: 12.5, weight: .semibold))
+                                .foregroundStyle(.primary)
+                                .lineSpacing(1.5)
+                                .lineLimit(hasDescription ? 2 : 3)
+                                .multilineTextAlignment(.leading)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                        }
+
+                        if let linkDescription = item.linkDescription, !linkDescription.isEmpty {
+                            Text(linkDescription)
+                                .font(.system(size: 11))
+                                .foregroundStyle(.secondary)
+                                .lineSpacing(1.5)
+                                .lineLimit(hasTitle ? 3 : 4)
+                                .multilineTextAlignment(.leading)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                        }
+                    }
+
+                    if let ogImage = cachedLinkImage {
+                        Image(nsImage: ogImage)
+                            .resizable()
+                            .interpolation(.high)
+                            .aspectRatio(contentMode: .fill)
+                            .frame(width: 56, height: 56)
+                            .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                    .strokeBorder(Color.primary.opacity(0.10), lineWidth: 0.6)
+                            )
+                    }
+                }
+
+                Spacer(minLength: 2)
+
+                Text(item.previewText)
+                    .font(.system(size: 10.5))
+                    .foregroundStyle(.tertiary)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
                     .frame(maxWidth: .infinity, alignment: .leading)
+            } else {
+                HStack(alignment: .top, spacing: 9) {
+                    Text(item.previewText)
+                        .font(.system(size: 12))
+                        .foregroundStyle(Color.accentColor)
+                        .lineLimit(5)
+                        .truncationMode(.middle)
+                        .multilineTextAlignment(.leading)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+
+                    if let ogImage = cachedLinkImage {
+                        Image(nsImage: ogImage)
+                            .resizable()
+                            .interpolation(.high)
+                            .aspectRatio(contentMode: .fill)
+                            .frame(width: 56, height: 56)
+                            .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                    .strokeBorder(Color.primary.opacity(0.10), lineWidth: 0.6)
+                            )
+                    }
+                }
+
+                Spacer(minLength: 0)
             }
-
-            Text(item.previewText)
-                .font(.system(size: (item.linkTitle?.isEmpty == false) ? 11 : 12))
-                .foregroundStyle((item.linkTitle?.isEmpty == false) ? Color.secondary : Color.accentColor)
-                .lineLimit((item.linkTitle?.isEmpty == false) ? 2 : 6)
-                .truncationMode(.middle)
-                .multilineTextAlignment(.leading)
-                .frame(maxWidth: .infinity, alignment: .leading)
-
-            Spacer(minLength: 0)
         }
-        .padding(12)
+        .padding(11)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     }
 
@@ -510,16 +567,27 @@ struct ClipCardView: View, Equatable {
             )
 
         case .link:
-            guard let faviconPath = currentItem.linkFaviconBlob else { return }
-            if let cached = storage.cachedThumbnailIfLoaded(relativePath: faviconPath) {
-                asyncFavicon = cached
-                return
-            }
-            let decoded = await Task.detached(priority: .userInitiated) {
-                storage.loadCachedThumbnail(relativePath: faviconPath)
+            let faviconPath = currentItem.linkFaviconBlob
+            let ogImagePath = currentItem.linkImageBlob
+            guard faviconPath != nil || ogImagePath != nil else { return }
+
+            let cachedFav = faviconPath.flatMap { storage.cachedThumbnailIfLoaded(relativePath: $0) }
+            let cachedImg = ogImagePath.flatMap { storage.cachedThumbnailIfLoaded(relativePath: $0) }
+            if let cachedFav { asyncFavicon = cachedFav }
+            if let cachedImg { asyncLinkImage = cachedImg }
+
+            let needFav = faviconPath != nil && cachedFav == nil
+            let needImg = ogImagePath != nil && cachedImg == nil
+            guard needFav || needImg else { return }
+
+            let (loadedFav, loadedImg) = await Task.detached(priority: .userInitiated) { () -> (NSImage?, NSImage?) in
+                let fav = needFav ? faviconPath.flatMap { storage.loadCachedThumbnail(relativePath: $0) } : nil
+                let img = needImg ? ogImagePath.flatMap { storage.loadCachedThumbnail(relativePath: $0) } : nil
+                return (fav, img)
             }.value
             guard !Task.isCancelled else { return }
-            asyncFavicon = decoded
+            if let loadedFav { asyncFavicon = loadedFav }
+            if let loadedImg { asyncLinkImage = loadedImg }
 
         default:
             break
