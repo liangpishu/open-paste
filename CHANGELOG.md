@@ -6,6 +6,18 @@
 
 ## 2026-12-11
 
+### Perf — v1.2.2：120Hz GPU CoreAnimation 丝滑抽屉动画与启动静默预热
+
+- `Sources/OpenPaste/DrawerPanel.swift`：
+  - 将抽屉滑入/滑出从低帧率的 `NSWindow.animator().setFrame(..., display: true)` 改为窗口原地不动、由 GPU CoreAnimation 120Hz 驱动 `slideContainer.layer` 的 `transform.translation.y` + `opacity` 动画（带 `animationGeneration` 竞态保护，快速连续按 `⇧⌘V` 零闪烁）；
+  - 关闭每帧重算的窗口级 `hasShadow`，避免 WindowServer 对 3456×696 毛玻璃逐帧做 CPU 阴影合成；
+  - 新增 `prewarm()` 在隐藏态静默创建面板、1:1 圆角蒙版、SwiftUI 视图树及首批来源 App 图标缓存。
+- `Sources/OpenPaste/AppState.swift`、`Sources/OpenPaste/OpenPasteApp.swift`：
+  - 启动 0.5 秒后触发 `prewarm()`，延后 4 秒执行后台过期清理并移除启动时无用的全量 `blobs/` 磁盘统计；
+  - `prepareForPresentation()` 在搜索词为空且数据已最新时跳过冗余 SQLite 重查与重复动画，彻底消除弹出第 1 帧卡顿。
+
+---
+
 ### Fix — v1.2.1：彻底取消自动居中跳动，改为原生最小跟滚（Scroll-into-View）
 
 - `Sources/OpenPaste/DrawerPanel.swift`、`Sources/OpenPaste/DrawerView.swift`、`Sources/OpenPaste/AppState.swift`：

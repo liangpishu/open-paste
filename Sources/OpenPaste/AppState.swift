@@ -82,11 +82,15 @@ final class AppState: ObservableObject {
         )
 
         setupBindings()
-        runRetentionMaintenance()
         startMaintenanceTimer()
         reloadPinboards()
         reloadClips()
-        refreshStats()
+        // Defer background retention cleanup slightly so cold app startup stays snappy
+        Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 4_000_000_000)
+            guard !Task.isCancelled else { return }
+            self?.runRetentionMaintenance()
+        }
     }
 
     deinit {
@@ -239,17 +243,25 @@ final class AppState: ObservableObject {
 
     func prepareForPresentation() {
         refreshAccessibilityPermission()
-        isSearchFocused = false
-        previewingItem = nil
-        renamingItem = nil
-        deletingPinboard = nil
-        isCreatingPinboard = false
+        if isSearchFocused { isSearchFocused = false }
+        if previewingItem != nil { previewingItem = nil }
+        if renamingItem != nil { renamingItem = nil }
+        if deletingPinboard != nil { deletingPinboard = nil }
+        if isCreatingPinboard { isCreatingPinboard = false }
+
+        let needsResetReload = !searchQuery.isEmpty
+            || !appliedSearchQuery.isEmpty
+            || appliedTab != selectedTab
+            || clips.isEmpty
+
         if !searchQuery.isEmpty {
             searchQuery = ""
         }
-        reloadPinboards()
-        reloadClips(query: "", tab: selectedTab, preserveSelection: false)
-        scrollToFirstToken &+= 1
+        if needsResetReload {
+            reloadClips(query: "", tab: selectedTab, preserveSelection: false)
+        } else if let firstID = clips.first?.id, selectedClipID != firstID {
+            selectedClipID = firstID
+        }
     }
 
     func jumpToFirst() {

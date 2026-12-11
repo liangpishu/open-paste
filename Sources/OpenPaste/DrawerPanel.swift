@@ -1,5 +1,6 @@
 import AppKit
 import Carbon
+import OpenPasteCore
 import SwiftUI
 
 /// Ensures clicks in a non-activating panel are delivered immediately without requiring an extra activation click.
@@ -100,7 +101,8 @@ final class NonActivatingDrawerPanel: NSPanel {
         collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle, .stationary]
         isOpaque = false
         backgroundColor = .clear
-        hasShadow = true
+        // Disable CPU WindowServer shadow recomputation so CoreAnimation runs at native 120Hz ProMotion
+        hasShadow = false
         hidesOnDeactivate = false
         isMovable = false
         animationBehavior = .none
@@ -110,12 +112,14 @@ final class NonActivatingDrawerPanel: NSPanel {
 @MainActor
 final class DrawerWindowController {
     private var panel: NonActivatingDrawerPanel?
+    private var slideContainer: TopRoundedVisualEffectView?
     private var globalClickMonitor: Any?
     private var localKeyMonitor: Any?
     private var localScrollMonitor: Any?
     private var smoothScrollTimer: Timer?
     private var targetScrollX: CGFloat?
     private var isVisible = false
+    private var animationGeneration = 0
     private let panelHeight: CGFloat = 348
 
     private weak var appState: AppState?
@@ -127,12 +131,73 @@ final class DrawerWindowController {
 
     var isShown: Bool { isVisible }
 
+    /// Silently constructs the hidden drawer panel, Retina corner mask, SwiftUI view hierarchy,
+    /// and initial source-app icon cache shortly after launch so the very first `⇧⌘V` opens instantly.
+    func prewarm() {
+        guard panel == nil, !isVisible, let appState else { return }
+        let screen = activeScreenForCursor()
+        ensurePanelCreated(for: screen.frame, appState: appState)
+        panel?.contentView?.layoutSubtreeIfNeeded()
+
+        // Warm icon cache for the first few unique source apps (instant header rendering on first open)
+        var seen = Set<String>()
+        for clip in appState.clips.prefix(10) {
+            if let bid = clip.sourceAppBundleID, seen.insert(bid).inserted {
+                _ = AppColorExtractor.shared.appIcon(forBundleID: bid)
+                if seen.count >= 6 { break }
+            }
+        }
+    }
+
     func toggle() {
         if isVisible {
             hide()
         } else {
             show()
         }
+    }
+
+    private func ensurePanelCreated(for screenFrame: NSRect, appState: AppState) {
+        guard panel == nil else { return }
+        let targetRect = NSRect(
+            x: screenFrame.minX,
+            y: screenFrame.minY,
+            width: screenFrame.width,
+            height: panelHeight
+        )
+        let newPanel = NonActivatingDrawerPanel(contentRect: targetRect)
+        let drawerView = DrawerView(
+            appState: appState,
+            onDismiss: { [weak self] in self?.hide(immediately: false) },
+            onDismissForPaste: { [weak self] in self?.hide(immediately: true) },
+            onScrollToFirst: { [weak self] in self?.scrollCardsToStart(animated: true) },
+            onBlurSearch: { [weak self] in self?.resignSearchFocus() }
+        )
+
+        let rootView = NSView(frame: NSRect(origin: .zero, size: targetRect.size))
+        rootView.wantsLayer = true
+        rootView.layer?.masksToBounds = true
+        rootView.layer?.backgroundColor = NSColor.clear.cgColor
+        rootView.autoresizingMask = [.width, .height]
+
+        let container = TopRoundedVisualEffectView(
+            frame: rootView.bounds,
+            topCornerRadius: 18
+        )
+        container.wantsLayer = true
+        container.autoresizingMask = [.width, .height]
+
+        let hosting = FirstMouseHostingView(rootView: drawerView)
+        hosting.frame = container.bounds
+        hosting.autoresizingMask = [.width, .height]
+        hosting.wantsLayer = true
+        hosting.layer?.backgroundColor = NSColor.clear.cgColor
+        container.addSubview(hosting)
+
+        rootView.addSubview(container)
+        newPanel.contentView = rootView
+        self.panel = newPanel
+        self.slideContainer = container
     }
 
     func show() {
@@ -148,12 +213,6 @@ final class DrawerWindowController {
 
         let screen = activeScreenForCursor()
         let screenFrame = screen.frame
-        let startRect = NSRect(
-            x: screenFrame.minX,
-            y: screenFrame.minY - panelHeight,
-            width: screenFrame.width,
-            height: panelHeight
-        )
         let targetRect = NSRect(
             x: screenFrame.minX,
             y: screenFrame.minY,
@@ -161,42 +220,29 @@ final class DrawerWindowController {
             height: panelHeight
         )
 
-        if panel == nil {
-            let newPanel = NonActivatingDrawerPanel(contentRect: startRect)
-            let rootView = DrawerView(
-                appState: appState,
-                onDismiss: { [weak self] in self?.hide(immediately: false) },
-                onDismissForPaste: { [weak self] in self?.hide(immediately: true) },
-                onScrollToFirst: { [weak self] in self?.scrollCardsToStart(animated: true) },
-                onBlurSearch: { [weak self] in self?.resignSearchFocus() }
-            )
-            let container = TopRoundedVisualEffectView(
-                frame: NSRect(origin: .zero, size: targetRect.size),
-                topCornerRadius: 18
-            )
-            container.autoresizingMask = [.width, .height]
+        ensurePanelCreated(for: screenFrame, appState: appState)
+        guard let panel, let slideContainer, let containerLayer = slideContainer.layer else { return }
 
-            let hosting = FirstMouseHostingView(rootView: rootView)
-            hosting.frame = container.bounds
-            hosting.autoresizingMask = [.width, .height]
-            hosting.wantsLayer = true
-            hosting.layer?.backgroundColor = NSColor.clear.cgColor
-            container.addSubview(hosting)
+        animationGeneration &+= 1
+        containerLayer.removeAllAnimations()
+        // Reset transform to identity BEFORE any frame update (required by CoreAnimation)
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        containerLayer.transform = CATransform3DIdentity
+        containerLayer.opacity = 1.0
+        CATransaction.commit()
 
-            newPanel.contentView = container
-            newPanel.invalidateShadow()
-            self.panel = newPanel
+        if panel.frame != targetRect {
+            panel.setFrame(targetRect, display: false)
         }
-
-        guard let panel else { return }
         // Always start at the newest (first) card when reopening the drawer
         scrollCardsToStart(animated: false)
-        panel.setFrame(startRect, display: false)
-        panel.invalidateShadow()
-        panel.alphaValue = 0.0
+
         // orderFrontRegardless + makeKey keeps the frontmost app active while letting the panel receive keys
+        panel.alphaValue = 1.0
         panel.orderFrontRegardless()
         panel.makeKey()
+
         // Prevent AppKit from auto-focusing the search TextField on panel presentation
         resignSearchFocus()
         DispatchQueue.main.async { [weak self] in
@@ -206,12 +252,22 @@ final class DrawerWindowController {
         isVisible = true
         appState.isDrawerVisible = true
 
-        NSAnimationContext.runAnimationGroup { ctx in
-            ctx.duration = 0.22
-            ctx.timingFunction = CAMediaTimingFunction(name: .easeOut)
-            panel.animator().setFrame(targetRect, display: true)
-            panel.animator().alphaValue = 1.0
-        }
+        // Native GPU CoreAnimation slide-up (runs at full 120Hz ProMotion with zero WindowServer frame-resize IPC)
+        let startTransform = CATransform3DMakeTranslation(0, -panelHeight * 0.72, 0)
+        let slideAnim = CABasicAnimation(keyPath: "transform")
+        slideAnim.fromValue = NSValue(caTransform3D: startTransform)
+        slideAnim.toValue = NSValue(caTransform3D: CATransform3DIdentity)
+        slideAnim.duration = 0.21
+        slideAnim.timingFunction = CAMediaTimingFunction(controlPoints: 0.22, 1.0, 0.36, 1.0)
+
+        let fadeAnim = CABasicAnimation(keyPath: "opacity")
+        fadeAnim.fromValue = Float(0.0)
+        fadeAnim.toValue = Float(1.0)
+        fadeAnim.duration = 0.14
+        fadeAnim.timingFunction = CAMediaTimingFunction(name: .easeOut)
+
+        containerLayer.add(slideAnim, forKey: "drawerSlide")
+        containerLayer.add(fadeAnim, forKey: "drawerFade")
 
         installMonitors()
     }
@@ -222,37 +278,73 @@ final class DrawerWindowController {
         appState?.isDrawerVisible = false
         stopSmoothScroll()
         removeMonitors()
-        appState?.previewingItem = nil
-        appState?.renamingItem = nil
-        appState?.deletingPinboard = nil
-        appState?.isCreatingPinboard = false
+        if appState?.previewingItem != nil { appState?.previewingItem = nil }
+        if appState?.renamingItem != nil { appState?.renamingItem = nil }
+        if appState?.deletingPinboard != nil { appState?.deletingPinboard = nil }
+        if appState?.isCreatingPinboard == true { appState?.isCreatingPinboard = false }
 
-        if immediately {
+        animationGeneration &+= 1
+        let gen = animationGeneration
+
+        if immediately || slideContainer?.layer == nil {
             // Immediately release Key Window back to the target app so synthetic ⌘V lands in its editor
+            if let layer = slideContainer?.layer {
+                layer.removeAllAnimations()
+                CATransaction.begin()
+                CATransaction.setDisableActions(true)
+                layer.transform = CATransform3DIdentity
+                layer.opacity = 1.0
+                CATransaction.commit()
+            }
             panel.orderOut(nil)
-            panel.alphaValue = 0.0
             return
         }
 
-        let currentFrame = panel.frame
-        let hiddenRect = NSRect(
-            x: currentFrame.minX,
-            y: currentFrame.minY - panelHeight,
-            width: currentFrame.width,
-            height: panelHeight
-        )
+        guard let containerLayer = slideContainer?.layer else {
+            panel.orderOut(nil)
+            return
+        }
 
-        NSAnimationContext.runAnimationGroup({ ctx in
-            ctx.duration = 0.16
-            ctx.timingFunction = CAMediaTimingFunction(name: .easeIn)
-            panel.animator().setFrame(hiddenRect, display: true)
-            panel.animator().alphaValue = 0.0
-        }, completionHandler: { [weak self] in
+        let currentTransform = containerLayer.presentation()?.transform ?? containerLayer.transform
+        let currentOpacity = containerLayer.presentation()?.opacity ?? containerLayer.opacity
+        let endTransform = CATransform3DMakeTranslation(0, -panelHeight * 0.72, 0)
+
+        CATransaction.begin()
+        CATransaction.setCompletionBlock { [weak self] in
             Task { @MainActor in
-                guard let self, !self.isVisible else { return }
+                guard let self, self.animationGeneration == gen, !self.isVisible else { return }
                 self.panel?.orderOut(nil)
+                if let layer = self.slideContainer?.layer {
+                    CATransaction.begin()
+                    CATransaction.setDisableActions(true)
+                    layer.transform = CATransform3DIdentity
+                    layer.opacity = 1.0
+                    CATransaction.commit()
+                }
             }
-        })
+        }
+
+        let slideAnim = CABasicAnimation(keyPath: "transform")
+        slideAnim.fromValue = NSValue(caTransform3D: currentTransform)
+        slideAnim.toValue = NSValue(caTransform3D: endTransform)
+        slideAnim.duration = 0.14
+        slideAnim.timingFunction = CAMediaTimingFunction(name: .easeIn)
+
+        let fadeAnim = CABasicAnimation(keyPath: "opacity")
+        fadeAnim.fromValue = currentOpacity
+        fadeAnim.toValue = Float(0.0)
+        fadeAnim.duration = 0.12
+        fadeAnim.timingFunction = CAMediaTimingFunction(name: .easeIn)
+
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        containerLayer.transform = endTransform
+        containerLayer.opacity = 0.0
+        CATransaction.commit()
+
+        containerLayer.add(slideAnim, forKey: "drawerSlide")
+        containerLayer.add(fadeAnim, forKey: "drawerFade")
+        CATransaction.commit()
     }
 
     private func activeScreenForCursor() -> NSScreen {

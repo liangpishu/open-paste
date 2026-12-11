@@ -60,6 +60,11 @@ final class OpenPasteAppDelegate: NSObject, NSApplicationDelegate {
         }
 
         setupStatusBarItem()
+
+        // Silently prewarm the hidden drawer & app icons shortly after launch so first ⇧⌘V opens instantly
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in
+            self?.drawerController?.prewarm()
+        }
     }
 
     func applicationWillTerminate(_ notification: Notification) {
