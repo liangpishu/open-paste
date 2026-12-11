@@ -406,17 +406,6 @@ struct DrawerView: View {
                         }
                         .padding(.vertical, 12)
                     }
-                    .onChange(of: appState.scrollToSelectedToken) { _, _ in
-                        guard let targetID = appState.selectedClipID else { return }
-                        withAnimation(.easeOut(duration: 0.16)) {
-                            if targetID == appState.clips.first?.id {
-                                proxy.scrollTo("cards-leading-anchor", anchor: .leading)
-                            } else {
-                                // Explicit anchor is required for macOS horizontal LazyHStack; only fires on keyboard ←/→
-                                proxy.scrollTo(targetID, anchor: .center)
-                            }
-                        }
-                    }
                     .onChange(of: appState.scrollToFirstToken) { _, _ in
                         withAnimation(.easeOut(duration: 0.18)) {
                             proxy.scrollTo("cards-leading-anchor", anchor: .leading)

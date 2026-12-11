@@ -36,7 +36,6 @@ final class AppState: ObservableObject {
     @Published var isCreatingPinboard: Bool = false
     @Published var toastMessage: String?
     @Published var scrollToFirstToken: Int = 0
-    @Published var scrollToSelectedToken: Int = 0
     @Published var isDrawerVisible: Bool = false
     @Published var isMonitoringPaused: Bool = false
     @Published var hasAccessibilityPermission: Bool = PasteEngine.hasAccessibilityPermission()
@@ -406,12 +405,10 @@ final class AppState: ObservableObject {
         guard let currentID = selectedClipID,
               let idx = clips.firstIndex(where: { $0.id == currentID }) else {
             selectedClipID = clips.first?.id
-            scrollToSelectedToken &+= 1
             return
         }
         let nextIdx = min(idx + 1, clips.count - 1)
         selectedClipID = clips[nextIdx].id
-        scrollToSelectedToken &+= 1
         if nextIdx >= clips.count - 3, let last = clips.last {
             loadMoreIfNeeded(currentItem: last)
         }
@@ -422,12 +419,10 @@ final class AppState: ObservableObject {
         guard let currentID = selectedClipID,
               let idx = clips.firstIndex(where: { $0.id == currentID }) else {
             selectedClipID = clips.first?.id
-            scrollToSelectedToken &+= 1
             return
         }
         let prevIdx = max(idx - 1, 0)
         selectedClipID = clips[prevIdx].id
-        scrollToSelectedToken &+= 1
     }
 
     func togglePreviewForSelected() {

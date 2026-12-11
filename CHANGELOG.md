@@ -6,11 +6,11 @@
 
 ## 2026-12-11
 
-### Fix — v1.2.1：修复鼠标单击/双击卡片时列表自动居中漂移导致双击点偏的问题
+### Fix — v1.2.1：彻底取消自动居中跳动，改为原生最小跟滚（Scroll-into-View）
 
-- `Sources/OpenPaste/AppState.swift`、`Sources/OpenPaste/DrawerView.swift`：
-  - **根因**：此前监听 `selectedClipID` 变化并无条件调用 `proxy.scrollTo(newID, anchor: .center)`，导致双击第一下选中时把卡片拉向屏幕中央、第二下点落到相邻卡片；
-  - **修复**：改为仅在键盘 `←` / `→` 切换时递增 `scrollToSelectedToken` 触发 `proxy.scrollTo(targetID, anchor: .center)`（并在接近页尾时提前分页加载），鼠标点击/双击/右键/删除均不再移动横向列表位置。
+- `Sources/OpenPaste/DrawerPanel.swift`、`Sources/OpenPaste/DrawerView.swift`、`Sources/OpenPaste/AppState.swift`：
+  - **根因**：此前通过 SwiftUI `proxy.scrollTo(newID, anchor: .center)` 自动居中选中卡片，导致鼠标双击第一下卡片漂移点偏，键盘 `← / →` 也会把原本在屏内或边缘的卡片猛地拽向屏幕中央；
+  - **修复**：移除 SwiftUI 自动居中，改在 `DrawerWindowController` 内按卡片精确几何坐标（`18pt` 留白、`256pt` 宽、`14pt` 间距）直接驱动底层 `NSScrollView` 120Hz 最小跟滚——鼠标点击/双击/右键/删除完全不滚动；键盘 `← / →` 切换时，目标卡片已在视野内则纹丝不动，超出左右边界时仅平滑滚动刚好露出该卡片的最小距离。
 
 ---
 

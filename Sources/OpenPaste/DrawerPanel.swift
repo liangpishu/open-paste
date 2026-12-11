@@ -377,6 +377,41 @@ final class DrawerWindowController {
         startSmoothScrollIfNeeded()
     }
 
+    /// Minimal scroll-into-view for keyboard `← / →` navigation using exact card geometry (18pt margin, 256pt card, 14pt spacing).
+    /// Leaves the strip completely stationary if the target card is already fully inside the viewport,
+    /// and glides just enough to reveal the card (never yanking it to screen center).
+    private func ensureSelectedCardVisible(in appState: AppState) {
+        guard let panel,
+              let selectedID = appState.selectedClipID,
+              let idx = appState.clips.firstIndex(where: { $0.id == selectedID }),
+              let scrollView = findCardsScrollView(in: panel.contentView) else {
+            return
+        }
+
+        let cardWidth: CGFloat = 256
+        let cardSpacing: CGFloat = 14
+        let edgeMargin: CGFloat = 18
+        let cardMinX = edgeMargin + CGFloat(idx) * (cardWidth + cardSpacing)
+        let cardMaxX = cardMinX + cardWidth
+        let desiredLeft = max(0, cardMinX - edgeMargin)
+        let desiredRight = cardMaxX + edgeMargin
+
+        let clipView = scrollView.contentView
+        let visibleWidth = clipView.bounds.width
+        let docWidth = scrollView.documentView?.frame.width ?? 0
+        let maxX = max(0, docWidth - visibleWidth)
+        let effectiveMinX = targetScrollX ?? clipView.bounds.origin.x
+        let effectiveMaxX = effectiveMinX + visibleWidth
+
+        if desiredLeft < effectiveMinX {
+            targetScrollX = min(max(0, desiredLeft), maxX)
+            startSmoothScrollIfNeeded()
+        } else if desiredRight > effectiveMaxX {
+            targetScrollX = min(max(0, desiredRight - visibleWidth), maxX)
+            startSmoothScrollIfNeeded()
+        }
+    }
+
     private func startSmoothScrollIfNeeded() {
         guard smoothScrollTimer == nil else { return }
         let timer = Timer(timeInterval: 1.0 / 120.0, repeats: true) { [weak self] _ in
@@ -603,10 +638,12 @@ final class DrawerWindowController {
             }
             if flags.isEmpty && keyCode == kVK_LeftArrow && appState.searchQuery.isEmpty {
                 appState.selectPrevious()
+                ensureSelectedCardVisible(in: appState)
                 return nil
             }
             if flags.isEmpty && keyCode == kVK_RightArrow && appState.searchQuery.isEmpty {
                 appState.selectNext()
+                ensureSelectedCardVisible(in: appState)
                 return nil
             }
             return event
@@ -640,9 +677,11 @@ final class DrawerWindowController {
         switch keyCode {
         case kVK_LeftArrow:
             appState.selectPrevious()
+            ensureSelectedCardVisible(in: appState)
             return nil
         case kVK_RightArrow:
             appState.selectNext()
+            ensureSelectedCardVisible(in: appState)
             return nil
         case kVK_Space:
             appState.togglePreviewForSelected()
