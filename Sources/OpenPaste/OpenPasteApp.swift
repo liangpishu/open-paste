@@ -63,6 +63,7 @@ final class OpenPasteAppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        appState?.stopSoundMonitor()
         appState?.monitor.stop()
         appState?.hotKeyManager.unregister()
     }
@@ -186,7 +187,7 @@ final class OpenPasteAppDelegate: NSObject, NSApplicationDelegate {
         }
 
         let window = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 520, height: 490),
+            contentRect: NSRect(x: 0, y: 0, width: 520, height: 540),
             styleMask: [.titled, .closable, .miniaturizable],
             backing: .buffered,
             defer: false

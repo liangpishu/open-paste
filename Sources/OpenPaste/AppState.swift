@@ -22,6 +22,7 @@ final class AppState: ObservableObject {
     let monitor: ClipboardMonitor
     let hotKeyManager: HotKeyManager
     let pasteEngine: PasteEngine
+    private let globalPasteSoundMonitor = GlobalPasteSoundMonitor()
 
     @Published var clips: [ClipItem] = []
     @Published var pinboards: [Pinboard] = []
@@ -139,6 +140,26 @@ final class AppState: ObservableObject {
                 self.reloadClips(query: self.searchQuery, tab: newTab, preserveSelection: false)
             }
             .store(in: &cancellables)
+
+        settings.$soundEffectsEnabled
+            .sink { [weak self] enabled in
+                self?.updateGlobalPasteSoundMonitor(enabled: enabled)
+            }
+            .store(in: &cancellables)
+    }
+
+    func stopSoundMonitor() {
+        globalPasteSoundMonitor.stop()
+    }
+
+    private func updateGlobalPasteSoundMonitor(enabled: Bool) {
+        if enabled {
+            globalPasteSoundMonitor.start { [weak self] in
+                self?.playSoundIfEnabled(.paste)
+            }
+        } else {
+            globalPasteSoundMonitor.stop()
+        }
     }
 
     private func startMaintenanceTimer() {
@@ -353,6 +374,10 @@ final class AppState: ObservableObject {
         let trusted = PasteEngine.hasAccessibilityPermission()
         if hasAccessibilityPermission != trusted {
             hasAccessibilityPermission = trusted
+            if trusted && settings.soundEffectsEnabled {
+                globalPasteSoundMonitor.stop()
+                updateGlobalPasteSoundMonitor(enabled: true)
+            }
         }
     }
 
@@ -460,6 +485,8 @@ final class AppState: ObservableObject {
 
     func pasteItem(_ item: ClipItem, plainTextOnly: Bool, hidePanel: () -> Void) {
         let effectivePlainOnly = plainTextOnly || settings.pasteAsPlainTextByDefault
+        // Suppress global ⌘V sound briefly so PasteEngine's synthetic ⌘V never causes a double paste sound
+        globalPasteSoundMonitor.suppressBriefly(seconds: 0.45)
         let outcome = pasteEngine.paste(
             item: item,
             plainTextOnly: effectivePlainOnly,
@@ -515,7 +542,12 @@ final class AppState: ObservableObject {
 
     func playSoundIfEnabled(_ event: SoundEffectEvent, ignoreThrottle: Bool = false) {
         guard settings.soundEffectsEnabled else { return }
-        SoundEffects.shared.play(event, style: settings.soundEffectStyle, ignoreThrottle: ignoreThrottle)
+        SoundEffects.shared.play(
+            event,
+            style: settings.soundEffectStyle,
+            volume: settings.soundEffectVolume,
+            ignoreThrottle: ignoreThrottle
+        )
     }
 
     private func promoteToTopAndRefresh(_ item: ClipItem) {

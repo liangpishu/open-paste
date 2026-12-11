@@ -6,16 +6,16 @@
 
 ## 2026-12-11
 
-### Feat — v1.2.0：复制与粘贴微音效反馈（仿 Paste 柔和气泡 + macOS 系统清脆）
+### Feat — v1.2.0：复制与全局 `⌘V` 粘贴微音效反馈（4 套苹果原声风格 + 音量调节）
 
 - `Sources/OpenPasteCore/SoundEffects.swift`：
-  - 新增纯内存零依赖音效引擎，基于 `NSSound` 懒加载（关闭时零 CoreAudio 唤醒），使用独立实例控制柔和音量，不影响系统提示音量；
-  - 默认「柔和气泡（仿 Paste）」风格通过平滑余弦起落包络实时合成 48–54ms 16-bit PCM WAV 短音（复制为轻扬气泡音、粘贴为轻落确认音，起止零爆音）；同时提供「macOS 系统清脆（`Tink` / `Pop` 降音量）」备选风格；
-  - 内置 60ms 节流防连续重复写入杂音，且内部粘贴写回不触发复制音。
+  - 基于 `NSSound` 懒加载（关闭时零 CoreAudio 唤醒），使用独立实例控制音量，绝不影响系统提示音量；
+  - 内置 4 套风格：默认 **「苹果经典气泡」**（`Media Keys.aif` + `acknowledgment_sent.caf`）、**「苹果起落双音」**（`begin_record.caf` + `end_record.caf`）、**「系统清脆短响」**（`Tink.aiff` + `Bottle.aiff`）以及升级版 **「极简木琴轻击」**（C6/G5 纯四度谐波短音，同时作为系统路径缺失时的兜底）；
+  - 新增 `GlobalPasteSoundMonitor`：使用只读非阻塞 `NSEvent` 全局监听识别任意软件的 `⌘V` / `⌥⇧⌘V`（跳过按住连发与 `⇧⌘V` 抽屉热键，绝不读取输入字符），从抽屉自动粘贴前短暂抑制防双响，关闭音效时立即卸载监听。
 - `Sources/OpenPasteCore/SettingsStore.swift`、`Sources/OpenPaste/AppState.swift`、`Sources/OpenPaste/SettingsView.swift`：
-  - 新增 `soundEffectsEnabled`（默认开启）与 `soundEffectStyle` 持久化设置；
-  - 偏好设置「通用」页新增音效开关、风格选择与「试听复制 / 试听粘贴」按钮；
-  - `OpenPasteSelfTest` 新增 WAV 头校验、`NSSound` 可解码性校验与 `SettingsStore` 持久化回归测试。
+  - 新增 `soundEffectsEnabled`（默认开启）、`soundEffectStyle`（默认 `.applePop`）与 `soundEffectVolume`（默认 80%，20%–100% 可调）持久化设置；
+  - 偏好设置「通用」页新增音效开关、4 套风格下拉选择、音量滑块及「试听复制 / 试听粘贴」按钮；
+  - `OpenPasteSelfTest` 覆盖 WAV 合成解码与 4 套风格/音量/旧值迁移持久化测试。
 
 ---
 

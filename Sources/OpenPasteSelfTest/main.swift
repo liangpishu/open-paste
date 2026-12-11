@@ -616,14 +616,23 @@ func testSoundEffectsSynthesisAndSettingsPersistence() throws {
 
     let store1 = SettingsStore(defaults: testDefaults)
     try assertEqual(store1.soundEffectsEnabled, true)
-    try assertEqual(store1.soundEffectStyle, .bubble)
+    try assertEqual(store1.soundEffectStyle, .applePop)
+    try assertEqual(store1.soundEffectVolume, 0.80)
 
     store1.soundEffectsEnabled = false
-    store1.soundEffectStyle = .system
+    store1.soundEffectStyle = .appleTactile
+    store1.soundEffectVolume = 0.65
 
     let store2 = SettingsStore(defaults: testDefaults)
     try assertEqual(store2.soundEffectsEnabled, false)
-    try assertEqual(store2.soundEffectStyle, .system)
+    try assertEqual(store2.soundEffectStyle, .appleTactile)
+    try assertEqual(store2.soundEffectVolume, 0.65)
+
+    // Verify legacy "bubble" / "system" raw values migrate cleanly
+    testDefaults.set("bubble", forKey: "openpaste.soundEffectStyle")
+    try assertEqual(SettingsStore(defaults: testDefaults).soundEffectStyle, .applePop)
+    testDefaults.set("system", forKey: "openpaste.soundEffectStyle")
+    try assertEqual(SettingsStore(defaults: testDefaults).soundEffectStyle, .appleCrisp)
 }
 
 let suite: [(String, () throws -> Void)] = [

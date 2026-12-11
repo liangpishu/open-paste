@@ -55,6 +55,17 @@ public final class SettingsStore: ObservableObject, @unchecked Sendable {
         didSet { defaults.set(soundEffectStyle.rawValue, forKey: Keys.soundEffectStyle) }
     }
 
+    @Published public var soundEffectVolume: Double {
+        didSet {
+            let clamped = min(max(0.2, soundEffectVolume), 1.0)
+            if clamped != soundEffectVolume {
+                soundEffectVolume = clamped
+                return
+            }
+            defaults.set(clamped, forKey: Keys.soundEffectVolume)
+        }
+    }
+
     @Published public var ignoredBundleIDs: [String] {
         didSet { defaults.set(ignoredBundleIDs, forKey: Keys.ignoredBundleIDs) }
     }
@@ -76,6 +87,7 @@ public final class SettingsStore: ObservableObject, @unchecked Sendable {
         static let fetchLinkMetadata = "openpaste.fetchLinkMetadata"
         static let soundEffectsEnabled = "openpaste.soundEffectsEnabled"
         static let soundEffectStyle = "openpaste.soundEffectStyle"
+        static let soundEffectVolume = "openpaste.soundEffectVolume"
         static let ignoredBundleIDs = "openpaste.ignoredBundleIDs"
         static let launchAtLogin = "openpaste.launchAtLogin"
     }
@@ -117,11 +129,24 @@ public final class SettingsStore: ObservableObject, @unchecked Sendable {
             self.soundEffectsEnabled = true
         }
 
-        if let rawStyle = defaults.string(forKey: Keys.soundEffectStyle),
-           let parsedStyle = SoundEffectStyle(rawValue: rawStyle) {
-            self.soundEffectStyle = parsedStyle
+        if let rawStyle = defaults.string(forKey: Keys.soundEffectStyle) {
+            if let parsedStyle = SoundEffectStyle(rawValue: rawStyle) {
+                self.soundEffectStyle = parsedStyle
+            } else if rawStyle == "system" {
+                self.soundEffectStyle = .appleCrisp
+            } else {
+                // Upgrade legacy "bubble" default cleanly to Apple's studio pop style
+                self.soundEffectStyle = .applePop
+            }
         } else {
-            self.soundEffectStyle = .bubble
+            self.soundEffectStyle = .applePop
+        }
+
+        if defaults.object(forKey: Keys.soundEffectVolume) != nil {
+            let savedVol = defaults.double(forKey: Keys.soundEffectVolume)
+            self.soundEffectVolume = min(max(0.2, savedVol), 1.0)
+        } else {
+            self.soundEffectVolume = 0.80
         }
 
         if let savedIgnored = defaults.stringArray(forKey: Keys.ignoredBundleIDs) {

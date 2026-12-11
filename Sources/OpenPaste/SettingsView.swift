@@ -30,7 +30,7 @@ struct SettingsView: View {
                     Label("隐私忽略", systemImage: "hand.raised")
                 }
         }
-        .frame(width: 500, height: 470)
+        .frame(width: 500, height: 520)
         .padding(14)
         .onAppear {
             appState.refreshStats()
@@ -78,17 +78,35 @@ struct SettingsView: View {
                             Text(style.displayName).tag(style)
                         }
                     }
+                    HStack(spacing: 10) {
+                        Text("音效音量")
+                        Slider(value: $settings.soundEffectVolume, in: 0.2...1.0, step: 0.05)
+                        Text("\(Int(round(settings.soundEffectVolume * 100)))%")
+                            .font(.system(size: 11.5, design: .monospaced))
+                            .foregroundStyle(.secondary)
+                            .frame(width: 38, alignment: .trailing)
+                    }
                     HStack(spacing: 8) {
-                        Text("试听当前风格")
-                            .font(.system(size: 11.5))
+                        Text("在任意软件按 ⌘C 复制或 ⌘V 粘贴都会发声")
+                            .font(.system(size: 11))
                             .foregroundStyle(.secondary)
                         Spacer()
-                        Button("复制音效") {
-                            SoundEffects.shared.play(.copy, style: settings.soundEffectStyle, ignoreThrottle: true)
+                        Button("试听复制") {
+                            SoundEffects.shared.play(
+                                .copy,
+                                style: settings.soundEffectStyle,
+                                volume: settings.soundEffectVolume,
+                                ignoreThrottle: true
+                            )
                         }
                         .controlSize(.small)
-                        Button("粘贴音效") {
-                            SoundEffects.shared.play(.paste, style: settings.soundEffectStyle, ignoreThrottle: true)
+                        Button("试听粘贴") {
+                            SoundEffects.shared.play(
+                                .paste,
+                                style: settings.soundEffectStyle,
+                                volume: settings.soundEffectVolume,
+                                ignoreThrottle: true
+                            )
                         }
                         .controlSize(.small)
                     }
