@@ -4,6 +4,21 @@
 
 ---
 
+## 2026-12-11
+
+### Feat — v1.2.0：复制与粘贴微音效反馈（仿 Paste 柔和气泡 + macOS 系统清脆）
+
+- `Sources/OpenPasteCore/SoundEffects.swift`：
+  - 新增纯内存零依赖音效引擎，基于 `NSSound` 懒加载（关闭时零 CoreAudio 唤醒），使用独立实例控制柔和音量，不影响系统提示音量；
+  - 默认「柔和气泡（仿 Paste）」风格通过平滑余弦起落包络实时合成 48–54ms 16-bit PCM WAV 短音（复制为轻扬气泡音、粘贴为轻落确认音，起止零爆音）；同时提供「macOS 系统清脆（`Tink` / `Pop` 降音量）」备选风格；
+  - 内置 60ms 节流防连续重复写入杂音，且内部粘贴写回不触发复制音。
+- `Sources/OpenPasteCore/SettingsStore.swift`、`Sources/OpenPaste/AppState.swift`、`Sources/OpenPaste/SettingsView.swift`：
+  - 新增 `soundEffectsEnabled`（默认开启）与 `soundEffectStyle` 持久化设置；
+  - 偏好设置「通用」页新增音效开关、风格选择与「试听复制 / 试听粘贴」按钮；
+  - `OpenPasteSelfTest` 新增 WAV 头校验、`NSSound` 可解码性校验与 `SettingsStore` 持久化回归测试。
+
+---
+
 ## 2026-12-10
 
 ### Fix — v1.1.3：修复富文本卡片仅显示单行不自动换行的问题 + 云端固定自签名支持

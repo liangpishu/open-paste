@@ -586,6 +586,46 @@ func testRichTextNormalizerClampsFontAndFixesDarkModeContrast() throws {
     try assertTrue(fg!.redComponent > 0.7, "Black text should be lifted to high-contrast light text in dark mode")
 }
 
+func testSoundEffectsSynthesisAndSettingsPersistence() throws {
+    let copyWAV = SoundEffects.synthesizeWAV(for: .copy)
+    let pasteWAV = SoundEffects.synthesizeWAV(for: .paste)
+
+    try assertTrue(copyWAV.count > 44, "Copy WAV must contain PCM audio payload")
+    try assertTrue(pasteWAV.count > 44, "Paste WAV must contain PCM audio payload")
+    try assertTrue(copyWAV != pasteWAV, "Copy and paste sounds must have distinct waveforms")
+
+    // Verify valid RIFF / WAVE / data header structure
+    try assertEqual(String(data: copyWAV.subdata(in: 0..<4), encoding: .ascii), "RIFF")
+    try assertEqual(String(data: copyWAV.subdata(in: 8..<12), encoding: .ascii), "WAVE")
+    try assertEqual(String(data: copyWAV.subdata(in: 36..<40), encoding: .ascii), "data")
+
+    // Verify click-free zero start & end sample
+    let firstSample = copyWAV.subdata(in: 44..<46).withUnsafeBytes { $0.load(as: Int16.self).littleEndian }
+    let lastSample = copyWAV.subdata(in: (copyWAV.count - 2)..<copyWAV.count).withUnsafeBytes { $0.load(as: Int16.self).littleEndian }
+    try assertEqual(firstSample, 0, "Waveform must start at 0 to avoid DC click")
+    try assertEqual(lastSample, 0, "Waveform must end at 0 to avoid trailing pop")
+
+    // Verify macOS AppKit NSSound can actually decode both synthesized WAV buffers
+    try assertTrue(NSSound(data: copyWAV) != nil, "NSSound must decode copy WAV cleanly")
+    try assertTrue(NSSound(data: pasteWAV) != nil, "NSSound must decode paste WAV cleanly")
+
+    // Verify SettingsStore persistence using an isolated suite
+    let suiteName = "com.openpaste.selftest.\(UUID().uuidString)"
+    let testDefaults = UserDefaults(suiteName: suiteName)!
+    defer { testDefaults.removePersistentDomain(forName: suiteName) }
+
+    let store1 = SettingsStore(defaults: testDefaults)
+    try assertEqual(store1.soundEffectsEnabled, true)
+    try assertEqual(store1.soundEffectStyle, .bubble)
+
+    store1.soundEffectsEnabled = false
+    store1.soundEffectStyle = .system
+
+    let store2 = SettingsStore(defaults: testDefaults)
+    try assertEqual(store2.soundEffectsEnabled, false)
+    try assertEqual(store2.soundEffectStyle, .system)
+}
+
 let suite: [(String, () throws -> Void)] = [
     ("Content classification", testContentClassification),
     ("SQLite insert, FTS5 + CJK search, dedup, delete", testDatabaseInsertSearchDeduplicateAndDelete),
@@ -599,7 +639,8 @@ let suite: [(String, () throws -> Void)] = [
     ("Retention affected count estimation and loopback host skip", testAffectedEstimationAndLoopbackFilter),
     ("FTS5 title rename and clear leaves zero stale matches", testFTSTitleOverwriteAndClearLeavesZeroStaleMatches),
     ("Deleting pinboard refreshes clip updated_at for retention grace", testDeletePinboardRefreshesUpdatedAtForGraceWindow),
-    ("Link metadata skips private LAN, credentials, and sensitive token URLs", testLinkMetadataPrivateAndSensitiveURLFiltering)
+    ("Link metadata skips private LAN, credentials, and sensitive token URLs", testLinkMetadataPrivateAndSensitiveURLFiltering),
+    ("SoundEffects WAV synthesis, NSSound decode, and settings persistence", testSoundEffectsSynthesisAndSettingsPersistence)
 ]
 
 var passed = 0

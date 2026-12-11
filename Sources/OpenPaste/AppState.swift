@@ -95,6 +95,7 @@ final class AppState: ObservableObject {
     private func setupBindings() {
         monitor.onClipCaptured = { [weak self] _ in
             Task { @MainActor in
+                self?.playSoundIfEnabled(.copy)
                 self?.reloadClips(preserveSelection: false)
                 self?.refreshStats()
             }
@@ -469,13 +470,16 @@ final class AppState: ObservableObject {
 
         switch outcome {
         case .pasted:
+            playSoundIfEnabled(.paste)
             promoteToTopAndRefresh(item)
         case .copiedOnlyMissingPermission:
+            playSoundIfEnabled(.copy)
             promoteToTopAndRefresh(item)
             let msg = "已复制到剪贴板（授予辅助功能权限后可自动粘贴）"
             showToast(msg)
             onGlobalNotice?(msg)
         case .copiedOnlyAutoPasteDisabled:
+            playSoundIfEnabled(.copy)
             promoteToTopAndRefresh(item)
             let msg = "已复制到剪贴板"
             showToast(msg)
@@ -495,6 +499,7 @@ final class AppState: ObservableObject {
         let outcome = pasteEngine.writeToPasteboard(item: item, plainTextOnly: plainTextOnly)
         switch outcome {
         case .pasted:
+            playSoundIfEnabled(.copy)
             promoteToTopAndRefresh(item)
             hidePanel()
         case .failedMissingFiles:
@@ -502,9 +507,15 @@ final class AppState: ObservableObject {
         case .failedMissingPayload:
             showToast("内容文件缺失")
         default:
+            playSoundIfEnabled(.copy)
             promoteToTopAndRefresh(item)
             hidePanel()
         }
+    }
+
+    func playSoundIfEnabled(_ event: SoundEffectEvent, ignoreThrottle: Bool = false) {
+        guard settings.soundEffectsEnabled else { return }
+        SoundEffects.shared.play(event, style: settings.soundEffectStyle, ignoreThrottle: ignoreThrottle)
     }
 
     private func promoteToTopAndRefresh(_ item: ClipItem) {

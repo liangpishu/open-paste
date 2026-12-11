@@ -30,7 +30,7 @@ struct SettingsView: View {
                     Label("隐私忽略", systemImage: "hand.raised")
                 }
         }
-        .frame(width: 500, height: 420)
+        .frame(width: 500, height: 470)
         .padding(14)
         .onAppear {
             appState.refreshStats()
@@ -71,6 +71,28 @@ struct SettingsView: View {
             Section("粘贴与链接") {
                 Toggle("选中卡片后自动粘贴到原应用", isOn: $settings.autoPasteEnabled)
                 Toggle("默认以纯文本粘贴（去除富文本样式）", isOn: $settings.pasteAsPlainTextByDefault)
+                Toggle("复制与粘贴音效反馈", isOn: $settings.soundEffectsEnabled)
+                if settings.soundEffectsEnabled {
+                    Picker("音效风格", selection: $settings.soundEffectStyle) {
+                        ForEach(SoundEffectStyle.allCases, id: \.self) { style in
+                            Text(style.displayName).tag(style)
+                        }
+                    }
+                    HStack(spacing: 8) {
+                        Text("试听当前风格")
+                            .font(.system(size: 11.5))
+                            .foregroundStyle(.secondary)
+                        Spacer()
+                        Button("复制音效") {
+                            SoundEffects.shared.play(.copy, style: settings.soundEffectStyle, ignoreThrottle: true)
+                        }
+                        .controlSize(.small)
+                        Button("粘贴音效") {
+                            SoundEffects.shared.play(.paste, style: settings.soundEffectStyle, ignoreThrottle: true)
+                        }
+                        .controlSize(.small)
+                    }
+                }
                 VStack(alignment: .leading, spacing: 4) {
                     Toggle("自动获取链接网页标题与站点图标", isOn: $settings.fetchLinkMetadata)
                     Text("开启后，复制公网 http/https 链接时会由本机直接访问目标网页提取标题与图标（不经任何第三方服务器，自动跳过内网地址及含敏感 token 的链接；关闭即可保持完全离线）。")

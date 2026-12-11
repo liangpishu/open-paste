@@ -46,6 +46,15 @@ public final class SettingsStore: ObservableObject, @unchecked Sendable {
         didSet { defaults.set(fetchLinkMetadata, forKey: Keys.fetchLinkMetadata) }
     }
 
+    /// Subtle tactile sound feedback when capturing copies and pasting from the drawer.
+    @Published public var soundEffectsEnabled: Bool {
+        didSet { defaults.set(soundEffectsEnabled, forKey: Keys.soundEffectsEnabled) }
+    }
+
+    @Published public var soundEffectStyle: SoundEffectStyle {
+        didSet { defaults.set(soundEffectStyle.rawValue, forKey: Keys.soundEffectStyle) }
+    }
+
     @Published public var ignoredBundleIDs: [String] {
         didSet { defaults.set(ignoredBundleIDs, forKey: Keys.ignoredBundleIDs) }
     }
@@ -65,6 +74,8 @@ public final class SettingsStore: ObservableObject, @unchecked Sendable {
         static let autoPasteEnabled = "openpaste.autoPasteEnabled"
         static let pasteAsPlainTextByDefault = "openpaste.pasteAsPlainTextByDefault"
         static let fetchLinkMetadata = "openpaste.fetchLinkMetadata"
+        static let soundEffectsEnabled = "openpaste.soundEffectsEnabled"
+        static let soundEffectStyle = "openpaste.soundEffectStyle"
         static let ignoredBundleIDs = "openpaste.ignoredBundleIDs"
         static let launchAtLogin = "openpaste.launchAtLogin"
     }
@@ -98,6 +109,19 @@ public final class SettingsStore: ObservableObject, @unchecked Sendable {
             self.fetchLinkMetadata = defaults.bool(forKey: Keys.fetchLinkMetadata)
         } else {
             self.fetchLinkMetadata = true
+        }
+
+        if defaults.object(forKey: Keys.soundEffectsEnabled) != nil {
+            self.soundEffectsEnabled = defaults.bool(forKey: Keys.soundEffectsEnabled)
+        } else {
+            self.soundEffectsEnabled = true
+        }
+
+        if let rawStyle = defaults.string(forKey: Keys.soundEffectStyle),
+           let parsedStyle = SoundEffectStyle(rawValue: rawStyle) {
+            self.soundEffectStyle = parsedStyle
+        } else {
+            self.soundEffectStyle = .bubble
         }
 
         if let savedIgnored = defaults.stringArray(forKey: Keys.ignoredBundleIDs) {
