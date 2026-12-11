@@ -412,8 +412,8 @@ struct DrawerView: View {
                             if targetID == appState.clips.first?.id {
                                 proxy.scrollTo("cards-leading-anchor", anchor: .leading)
                             } else {
-                                // Minimal scroll only when keyboard-selected card is outside viewport; mouse clicks never jump
-                                proxy.scrollTo(targetID)
+                                // Explicit anchor is required for macOS horizontal LazyHStack; only fires on keyboard ←/→
+                                proxy.scrollTo(targetID, anchor: .center)
                             }
                         }
                     }

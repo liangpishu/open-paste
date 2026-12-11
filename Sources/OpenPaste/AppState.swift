@@ -412,6 +412,9 @@ final class AppState: ObservableObject {
         let nextIdx = min(idx + 1, clips.count - 1)
         selectedClipID = clips[nextIdx].id
         scrollToSelectedToken &+= 1
+        if nextIdx >= clips.count - 3, let last = clips.last {
+            loadMoreIfNeeded(currentItem: last)
+        }
     }
 
     func selectPrevious() {
