@@ -406,13 +406,14 @@ struct DrawerView: View {
                         }
                         .padding(.vertical, 12)
                     }
-                    .onChange(of: appState.selectedClipID) { _, newID in
-                        guard let newID else { return }
+                    .onChange(of: appState.scrollToSelectedToken) { _, _ in
+                        guard let targetID = appState.selectedClipID else { return }
                         withAnimation(.easeOut(duration: 0.16)) {
-                            if newID == appState.clips.first?.id {
+                            if targetID == appState.clips.first?.id {
                                 proxy.scrollTo("cards-leading-anchor", anchor: .leading)
                             } else {
-                                proxy.scrollTo(newID, anchor: .center)
+                                // Minimal scroll only when keyboard-selected card is outside viewport; mouse clicks never jump
+                                proxy.scrollTo(targetID)
                             }
                         }
                     }

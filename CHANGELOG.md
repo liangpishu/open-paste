@@ -6,6 +6,14 @@
 
 ## 2026-12-11
 
+### Fix — v1.2.1：修复鼠标单击/双击卡片时列表自动居中漂移导致双击点偏的问题
+
+- `Sources/OpenPaste/AppState.swift`、`Sources/OpenPaste/DrawerView.swift`：
+  - **根因**：此前监听 `selectedClipID` 变化并无条件调用 `proxy.scrollTo(newID, anchor: .center)`，导致双击第一下选中时把卡片拉向屏幕中央、第二下点落到相邻卡片；
+  - **修复**：改为仅在键盘 `←` / `→` 切换时递增 `scrollToSelectedToken` 触发最小滚入视野（`proxy.scrollTo(targetID)`，已在屏内时不晃动），鼠标点击/双击/右键/删除均不再移动横向列表位置。
+
+---
+
 ### Feat — v1.2.0：复制与全局 `⌘V` 粘贴微音效反馈（4 套苹果原声风格 + 音量调节）
 
 - `Sources/OpenPasteCore/SoundEffects.swift`：
