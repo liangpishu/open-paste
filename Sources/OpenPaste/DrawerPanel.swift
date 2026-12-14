@@ -171,6 +171,7 @@ final class DrawerWindowController {
             onDismiss: { [weak self] in self?.hide(immediately: false) },
             onDismissForPaste: { [weak self] in self?.hide(immediately: true) },
             onScrollToFirst: { [weak self] in self?.scrollCardsToStart(animated: true) },
+            onResetScrollImmediately: { [weak self] in self?.scrollCardsToStart(animated: false) },
             onBlurSearch: { [weak self] in self?.resignSearchFocus() }
         )
 
@@ -431,6 +432,11 @@ final class DrawerWindowController {
         let docWidth = scrollView.documentView?.frame.width ?? 0
         let visibleWidth = clipView.bounds.width
         let maxX = max(0, docWidth - visibleWidth)
+        if clipView.bounds.origin.x > maxX {
+            stopSmoothScroll()
+            clipView.scroll(to: NSPoint(x: maxX, y: clipView.bounds.origin.y))
+            scrollView.reflectScrolledClipView(clipView)
+        }
         guard maxX > 0 else { return nil }
 
         if event.hasPreciseScrollingDeltas {

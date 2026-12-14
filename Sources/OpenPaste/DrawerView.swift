@@ -7,6 +7,7 @@ struct DrawerView: View {
     let onDismiss: () -> Void
     let onDismissForPaste: () -> Void
     let onScrollToFirst: () -> Void
+    let onResetScrollImmediately: () -> Void
     let onBlurSearch: () -> Void
 
     @FocusState private var searchFieldFocused: Bool
@@ -304,8 +305,8 @@ struct DrawerView: View {
     private func tabPill(title: String, dotHex: String?, tab: DrawerTab) -> some View {
         let isActive = appState.selectedTab == tab
         return Button {
+            onResetScrollImmediately()
             appState.selectedTab = tab
-            onScrollToFirst()
         } label: {
             HStack(spacing: 5) {
                 if let dotHex, let ns = AppColorExtractor.nsColor(fromHex: dotHex) {
@@ -406,10 +407,15 @@ struct DrawerView: View {
                         }
                         .padding(.vertical, 12)
                     }
+                    .id(appState.appliedTab)
                     .onChange(of: appState.scrollToFirstToken) { _, _ in
                         withAnimation(.easeOut(duration: 0.18)) {
                             proxy.scrollTo("cards-leading-anchor", anchor: .leading)
                         }
+                    }
+                    .onChange(of: appState.scrollResetToken) { _, _ in
+                        onResetScrollImmediately()
+                        proxy.scrollTo("cards-leading-anchor", anchor: .leading)
                     }
                 }
             }

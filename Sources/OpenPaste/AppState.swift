@@ -36,6 +36,8 @@ final class AppState: ObservableObject {
     @Published var isCreatingPinboard: Bool = false
     @Published var toastMessage: String?
     @Published var scrollToFirstToken: Int = 0
+    @Published var scrollResetToken: Int = 0
+    @Published private(set) var appliedTab: DrawerTab = .all
     @Published var isDrawerVisible: Bool = false
     @Published var isMonitoringPaused: Bool = false
     @Published var hasAccessibilityPermission: Bool = PasteEngine.hasAccessibilityPermission()
@@ -53,7 +55,6 @@ final class AppState: ObservableObject {
     private var currentOffset = 0
     private var queryGeneration = 0
     private var appliedSearchQuery: String = ""
-    private var appliedTab: DrawerTab = .all
     private var hasMorePages = false
     private var isLoadingMore = false
     private var fetchTask: Task<Void, Never>?
@@ -323,6 +324,7 @@ final class AppState: ObservableObject {
             }.value
 
             guard !Task.isCancelled, let self, self.queryGeneration == generation else { return }
+            let filterChanged = (self.appliedSearchQuery != effectiveQuery || self.appliedTab != effectiveTab)
             if self.clips != fetched {
                 self.clips = fetched
             }
@@ -330,9 +332,14 @@ final class AppState: ObservableObject {
                 self.matchingTotalCount = total
             }
             self.appliedSearchQuery = effectiveQuery
-            self.appliedTab = effectiveTab
+            if self.appliedTab != effectiveTab {
+                self.appliedTab = effectiveTab
+            }
             self.currentOffset = fetched.count
             self.hasMorePages = fetched.count < total && fetched.count == limit
+            if filterChanged {
+                self.scrollResetToken &+= 1
+            }
 
             let nextSelected: Int64?
             if preserveSelection, let previousSelected, self.clips.contains(where: { $0.id == previousSelected }) {

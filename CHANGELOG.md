@@ -4,6 +4,16 @@
 
 ---
 
+## 2026-12-14
+
+### Fix — v1.2.4：修复横向滚动到后段后切换收藏/分类分组或搜索时不显示内容的问题
+
+- `Sources/OpenPaste/AppState.swift`、`Sources/OpenPaste/DrawerView.swift`、`Sources/OpenPaste/DrawerPanel.swift`：
+  - **根因**：列表滚到右侧较远偏移后，切换到条目较少的收藏/分类分组或输入搜索词时，旧 `LazyHStack` 停留在原右侧偏移位置，新列表的少量卡片落在屏幕左侧不可见区域，且因总宽度小于屏宽无法用滚轮滚回；
+  - **修复**：给横向 `ScrollView` 绑定 `.id(appState.appliedTab)` 随数据同帧干净重建于 `x = 0`，并在筛选/搜索变化时立即归零 `NSScrollView` 与锚点；滚轮事件里补充越界自动回拉保护。
+
+---
+
 ## 2026-12-11
 
 ### Feat — v1.2.3：补齐完整 OpenGraph 链接预览（`og:description` 摘要 + `og:image` 封面缩略图）
