@@ -4,6 +4,16 @@
 
 ---
 
+## 2026-12-16
+
+### Fix — v1.2.5：修复打开抽屉直接打字搜索时第一个字符被自动全选覆盖丢失的问题
+
+- `Sources/OpenPaste/DrawerPanel.swift`：
+  - **根因**：抽屉刚打开时搜索框未聚焦，直接盲打首字符时会先写入 `searchQuery` 再将焦点切给 `NSTextField`；macOS AppKit 默认在非空 `NSTextField` 获得焦点时自动全选全部文本，导致紧接着输入的第二个字符直接覆盖第一个字符；
+  - **修复**：盲打触发聚焦时设置 `collapseInitialSearchSelection`，通过 `NSText.didBeginEditingNotification`、主线程异步回调及 `handleLocalKeyDown` 放行前的同步兜底三重保障，立即取消自动全选并将光标移至末尾，手速再快也不会吃掉首字符（手动 `⌘A` 全选不受影响）。
+
+---
+
 ## 2026-12-14
 
 ### Fix — v1.2.4：修复横向滚动到后段后切换收藏/分类分组或搜索时不显示内容的问题

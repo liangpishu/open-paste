@@ -116,10 +116,12 @@ final class DrawerWindowController {
     private var globalClickMonitor: Any?
     private var localKeyMonitor: Any?
     private var localScrollMonitor: Any?
+    private var textBeginEditingObserver: NSObjectProtocol?
     private var smoothScrollTimer: Timer?
     private var targetScrollX: CGFloat?
     private var isVisible = false
     private var animationGeneration = 0
+    private var collapseInitialSearchSelection = false
     private let panelHeight: CGFloat = 348
 
     private weak var appState: AppState?
@@ -384,9 +386,23 @@ final class DrawerWindowController {
             }
             return self.handleLocalScrollWheel(event, appState: appState)
         }
+
+        textBeginEditingObserver = NotificationCenter.default.addObserver(
+            forName: NSText.didBeginEditingNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] notification in
+            let textView = notification.object as? NSTextView
+            Task { @MainActor [weak self] in
+                guard let self, self.isVisible, self.collapseInitialSearchSelection,
+                      let textView, textView.window == self.panel else { return }
+                self.collapseSearchSelectionToEndIfNeeded(textView: textView)
+            }
+        }
     }
 
     private func removeMonitors() {
+        collapseInitialSearchSelection = false
         if let globalClickMonitor {
             NSEvent.removeMonitor(globalClickMonitor)
             self.globalClickMonitor = nil
@@ -398,6 +414,10 @@ final class DrawerWindowController {
         if let localScrollMonitor {
             NSEvent.removeMonitor(localScrollMonitor)
             self.localScrollMonitor = nil
+        }
+        if let textBeginEditingObserver {
+            NotificationCenter.default.removeObserver(textBeginEditingObserver)
+            self.textBeginEditingObserver = nil
         }
     }
 
@@ -458,8 +478,26 @@ final class DrawerWindowController {
     }
 
     func resignSearchFocus() {
+        collapseInitialSearchSelection = false
         appState?.isSearchFocused = false
         panel?.makeFirstResponder(nil)
+    }
+
+    /// Cancels AppKit's automatic select-all when a non-empty `NSTextField` receives focus via type-to-search,
+    /// placing the caret cleanly at the end so the second typed character never overwrites the first.
+    private func collapseSearchSelectionToEndIfNeeded(textView: NSTextView? = nil) {
+        guard collapseInitialSearchSelection else { return }
+        guard let tv = textView ?? (panel?.firstResponder as? NSTextView),
+              tv.window == panel,
+              !tv.hasMarkedText() else {
+            return
+        }
+        let end = (tv.string as NSString).length
+        guard end > 0 else { return }
+        if tv.selectedRange().length == end {
+            tv.setSelectedRange(NSRange(location: end, length: 0))
+        }
+        collapseInitialSearchSelection = false
     }
 
     func scrollCardsToStart(animated: Bool) {
@@ -700,6 +738,7 @@ final class DrawerWindowController {
         //    while keeping Paste-style fast Enter / ⌘1–9 paste.
         if let textView = panel?.firstResponder as? NSTextView {
             if handleStandardTextEditShortcut(textView: textView, flags: flags, keyCode: keyCode) {
+                collapseInitialSearchSelection = false
                 return nil
             }
             if flags == .command && keyCode == kVK_ANSI_F {
@@ -744,6 +783,8 @@ final class DrawerWindowController {
                 ensureSelectedCardVisible(in: appState)
                 return nil
             }
+            // Synchronous fallback for blazing-fast typing: collapse auto-select-all right before the 2nd key lands
+            collapseSearchSelectionToEndIfNeeded(textView: textView)
             return event
         }
 
@@ -793,8 +834,15 @@ final class DrawerWindowController {
                let chars = event.characters,
                !chars.isEmpty,
                chars.unicodeScalars.allSatisfy({ !CharacterSet.controlCharacters.contains($0) }) {
+                collapseInitialSearchSelection = true
                 appState.isSearchFocused = true
                 appState.searchQuery.append(chars)
+                DispatchQueue.main.async { [weak self] in
+                    self?.collapseSearchSelectionToEndIfNeeded()
+                }
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.03) { [weak self] in
+                    self?.collapseSearchSelectionToEndIfNeeded()
+                }
                 return nil
             }
             return event
