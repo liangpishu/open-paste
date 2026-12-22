@@ -170,7 +170,7 @@
 
 ## 2026-12-09
 
-### Feat — 历史保留时长自动清理（默认 14 天 / 2 周）
+### Feat — v1.0.1：历史保留时长自动清理（默认 14 天 / 2 周）
 
 - `Sources/OpenPasteCore/SettingsStore.swift`：新增 `retentionDays` 配置（默认 **14 天 / 2 周**，可选 `1 天 / 7 天 / 14 天 / 30 天 / 90 天 / 365 天 / 永久保留`）。
 - `Sources/OpenPasteCore/DatabaseManager.swift`：新增 `pruneExpiredUnpinned(olderThan:)` 与 `pruneUnpinnedToLimit(_:)`，按时间与条数双重自动清理过期未固定历史并回收对应 `blobs/` 文件，固定在 Pinboards 分组里的内容永久保留。
@@ -179,7 +179,7 @@
 
 ---
 
-### Feat — 自动化 Universal `.dmg` 打包与 GitHub Actions 自动发布 Release (`f2d48d5`)
+### Feat — v1.0.0：自动化 Universal `.dmg` 打包与 GitHub Actions 自动发布 Release (`f2d48d5`)
 
 - `scripts/build-app.sh`：新增 `OPENPASTE_VERSION` 动态版本号注入与 `OPENPASTE_UNIVERSAL=1` 双架构（Apple Silicon `arm64` + Intel `x86_64`）通用编译支持。
 - `scripts/build-dmg.sh`：使用 macOS 原生 `hdiutil` 生成包含 `OpenPaste.app` 与 `Applications` 拖放快捷方式的压缩 `.dmg` 及 `SHA256SUMS.txt`。
@@ -347,7 +347,7 @@
 
 ---
 
-### Feat — 初始版本发布 v1.0.0 (`42832b9`)
+### Feat — 初始版本核心实现 (`42832b9`)
 
 - **核心能力**：
   - 纯原生 Swift + SwiftUI + AppKit，零第三方依赖，打包产物 `dist/OpenPaste.app`（约 1.9 MB）。

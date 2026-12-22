@@ -1,0 +1,59 @@
+name: Sync GitHub Release Notes
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+    paths:
+      - 'CHANGELOG.md'
+      - 'scripts/generate-release-notes.py'
+
+permissions:
+  contents: write
+
+jobs:
+  sync-notes:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Sync notes for existing GitHub Releases
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAGS=$(gh release list --limit 100 --json tagName -q '.[].tagName')
+          if [[ -z "$TAGS" ]]; then
+            echo "No existing releases found."
+            exit 0
+          fi
+
+          for TAG in $TAGS; do
+            if [[ "$TAG" != v* ]]; then
+              continue
+            fi
+
+            CURRENT_BODY=$(gh release view "$TAG" --json body -q .body | tr -d '\r')
+            if printf '%s' "$CURRENT_BODY" | grep -q "固定自签名证书"; then
+              FIXED_CERT="true"
+            else
+              FIXED_CERT="false"
+            fi
+
+            python3 scripts/generate-release-notes.py \
+              --tag "$TAG" \
+              --fixed-cert "$FIXED_CERT" \
+              --output /tmp/release-notes.md
+
+            NEW_BODY=$(tr -d '\r' < /tmp/release-notes.md)
+            if [[ "$CURRENT_BODY" == "$NEW_BODY" ]]; then
+              echo "Up to date: $TAG"
+            else
+              echo "Updating release notes: $TAG (fixed_cert=$FIXED_CERT)"
+              gh release edit "$TAG" --notes-file /tmp/release-notes.md
+            fi
+          done

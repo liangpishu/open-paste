@@ -21,6 +21,8 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - name: Resolve release version
         id: meta
@@ -119,26 +121,10 @@ jobs:
           DMG_FILE="dist/OpenPaste-v${VERSION}-universal.dmg"
           SHA_FILE="dist/SHA256SUMS.txt"
 
-          if [[ "$FIXED_CERT" == "true" ]]; then
-            SIGN_NOTE="> 签名说明：本 Release 使用固定自签名证书签名（未经过 Apple 公证）。首次打开放行并授权辅助功能后，后续直接下载新版本覆盖升级将自动保留辅助功能权限。"
-          else
-            SIGN_NOTE="> 说明：本 Release 为 Ad-hoc 签名包，如需在覆盖升级时自动保留权限，建议使用固定证书打包（详见 README）。"
-          fi
-
-          cat > /tmp/release-notes.md <<EOF
-          ## OpenPaste macOS Universal (Apple Silicon + Intel)
-
-          ### 安装步骤
-          1. 下载下方 \`.dmg\` 文件并双击打开；
-          2. 将 **OpenPaste.app** 拖入 **Applications（应用程序）** 文件夹；
-          3. **首次打开放行（未公证开源版）**：如 macOS 提示「无法验证开发者 / 已损坏」，在终端执行以下命令去掉下载隔离标记即可正常打开：
-             \`\`\`bash
-             xattr -cr /Applications/OpenPaste.app
-             \`\`\`
-          4. **启用回车 / 双击自动粘贴**：在 **系统设置 → 隐私与安全性 → 辅助功能（设备控制和数据访问）** 中勾选 \`OpenPaste\`。
-
-          ${SIGN_NOTE}
-          EOF
+          python3 scripts/generate-release-notes.py \
+            --tag "$TAG" \
+            --fixed-cert "$FIXED_CERT" \
+            --output /tmp/release-notes.md
 
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" "$DMG_FILE" "$SHA_FILE" --clobber
