@@ -12,8 +12,14 @@ struct DrawerView: View {
 
     @FocusState private var searchFieldFocused: Bool
     @State private var clockNow = Date()
+    @State private var pinboardWidths: [Int64: CGFloat] = [:]
+    @State private var draggingPinboardID: Int64?
+    @State private var dragInitialMinX: CGFloat = 0
+    @State private var dragTranslationX: CGFloat = 0
+    @State private var dragStartOrder: [Int64] = []
     @Environment(\.colorScheme) private var colorScheme
 
+    private let pinboardSpacing: CGFloat = 6
     private let pinboardColorPresets = [
         "#3B82F6", "#10B981", "#F59E0B", "#EC4899", "#8B5CF6", "#EF4444"
     ]
@@ -123,6 +129,11 @@ struct DrawerView: View {
                 appState.isSearchFocused = focused
             }
         }
+        .onChange(of: appState.isDrawerVisible) { _, visible in
+            if !visible {
+                handlePinboardDragEnded()
+            }
+        }
         .task(id: appState.isDrawerVisible) {
             guard appState.isDrawerVisible else { return }
             clockNow = Date()
@@ -189,13 +200,14 @@ struct DrawerView: View {
                             .frame(height: 16)
                             .padding(.horizontal, 2)
 
-                        ForEach(appState.pinboards) { board in
-                            tabPill(title: board.name, dotHex: board.colorHex, tab: .pinboard(board.id))
-                                .contextMenu {
-                                    Button("删除分组「\(board.name)」", role: .destructive) {
-                                        appState.requestDeletePinboard(board)
-                                    }
-                                }
+                        HStack(spacing: pinboardSpacing) {
+                            ForEach(appState.pinboards) { board in
+                                pinboardTabItem(board)
+                            }
+                        }
+                        .coordinateSpace(name: "pinboards-bar")
+                        .onPreferenceChange(PinboardWidthPreferenceKey.self) { widths in
+                            pinboardWidths = widths
                         }
                     }
 
@@ -204,6 +216,7 @@ struct DrawerView: View {
                         appState.previewingItem = nil
                         appState.renamingItem = nil
                         appState.deletingPinboard = nil
+                        appState.editingPinboard = nil
                         appState.isCreatingPinboard = true
                     } label: {
                         Image(systemName: "plus")
@@ -216,16 +229,19 @@ struct DrawerView: View {
                     .buttonStyle(.plain)
                     .help("新建 Pinboard 分组")
                     .popover(isPresented: $appState.isCreatingPinboard, arrowEdge: .bottom) {
-                        NewPinboardPopoverView(
+                        PinboardEditorPopoverView(
+                            title: "新建固定分组",
+                            confirmLabel: "创建",
                             colorPresets: pinboardColorPresets,
                             onCancel: { appState.isCreatingPinboard = false },
-                            onCreate: { name, colorHex in
+                            onSubmit: { name, colorHex in
                                 appState.isCreatingPinboard = false
                                 appState.createPinboard(name: name, colorHex: colorHex)
                             }
                         )
                     }
                 }
+                .padding(.vertical, 4)
             }
 
             Spacer(minLength: 8)
@@ -302,30 +318,213 @@ struct DrawerView: View {
         .frame(height: 50)
     }
 
+    private func tabPillLabel(title: String, dotHex: String?, isActive: Bool) -> some View {
+        HStack(spacing: 5) {
+            if let dotHex, let ns = AppColorExtractor.nsColor(fromHex: dotHex) {
+                Circle()
+                    .fill(Color(nsColor: ns))
+                    .frame(width: 7, height: 7)
+            }
+            Text(title)
+                .font(.system(size: 12, weight: isActive ? .semibold : .medium))
+        }
+        .foregroundStyle(isActive ? Color.white : Color.primary.opacity(0.82))
+        .padding(.horizontal, 11)
+        .padding(.vertical, 5)
+        .background(
+            Capsule()
+                .fill(isActive ? Color.accentColor : Color.primary.opacity(0.07))
+        )
+    }
+
     private func tabPill(title: String, dotHex: String?, tab: DrawerTab) -> some View {
         let isActive = appState.selectedTab == tab
         return Button {
             onResetScrollImmediately()
             appState.selectedTab = tab
         } label: {
-            HStack(spacing: 5) {
-                if let dotHex, let ns = AppColorExtractor.nsColor(fromHex: dotHex) {
-                    Circle()
-                        .fill(Color(nsColor: ns))
-                        .frame(width: 7, height: 7)
-                }
-                Text(title)
-                    .font(.system(size: 12, weight: isActive ? .semibold : .medium))
-            }
-            .foregroundStyle(isActive ? Color.white : Color.primary.opacity(0.82))
-            .padding(.horizontal, 11)
-            .padding(.vertical, 5)
-            .background(
-                Capsule()
-                    .fill(isActive ? Color.accentColor : Color.primary.opacity(0.07))
-            )
+            tabPillLabel(title: title, dotHex: dotHex, isActive: isActive)
         }
         .buttonStyle(.plain)
+    }
+
+    private func pinboardTabItem(_ board: Pinboard) -> some View {
+        let isActive = appState.selectedTab == .pinboard(board.id)
+        let isDragging = draggingPinboardID == board.id
+        let offsetX = isDragging ? currentDragOffsetX(for: board.id) : 0
+        let canDrag = appState.pinboards.count > 1
+
+        // 用互斥手势区分拖拽(≥8pt)与点击：既保证单击即时切换，又避免拖完松手误切标签
+        let dragGesture = DragGesture(
+            minimumDistance: canDrag ? 8 : 10_000,
+            coordinateSpace: .named("pinboards-bar")
+        )
+        .onChanged { value in
+            handlePinboardDragChanged(board: board, value: value)
+        }
+        .onEnded { _ in
+            handlePinboardDragEnded()
+        }
+
+        let tapGesture = TapGesture().onEnded {
+            guard draggingPinboardID == nil else { return }
+            onResetScrollImmediately()
+            appState.selectedTab = .pinboard(board.id)
+        }
+
+        return tabPillLabel(title: board.name, dotHex: board.colorHex, isActive: isActive)
+            .background(
+                GeometryReader { proxy in
+                    Color.clear.preference(
+                        key: PinboardWidthPreferenceKey.self,
+                        value: [board.id: proxy.size.width]
+                    )
+                }
+            )
+            .contentShape(Capsule())
+            .gesture(dragGesture.exclusively(before: tapGesture))
+            .contextMenu {
+                Button("编辑分组…") {
+                    onBlurSearch()
+                    appState.previewingItem = nil
+                    appState.renamingItem = nil
+                    appState.deletingPinboard = nil
+                    appState.isCreatingPinboard = false
+                    // 延迟到下一个 RunLoop，等 NSMenu 完全退出后再弹出气泡，避免焦点竞争
+                    DispatchQueue.main.async {
+                        appState.editingPinboard = board
+                    }
+                }
+                Divider()
+                Button("删除分组「\(board.name)」", role: .destructive) {
+                    appState.requestDeletePinboard(board)
+                }
+            }
+            .help(canDrag ? "按住拖动可排序，右键可编辑或删除" : "右键可编辑或删除")
+            .scaleEffect(isDragging ? 1.04 : 1.0)
+            .shadow(color: isDragging ? Color.black.opacity(0.28) : .clear, radius: 6, y: 2)
+            .offset(x: offsetX)
+            .zIndex(isDragging ? 10 : 0)
+            .popover(
+                isPresented: Binding(
+                    get: { appState.editingPinboard?.id == board.id },
+                    set: { presented in
+                        if !presented && appState.editingPinboard?.id == board.id {
+                            appState.editingPinboard = nil
+                        }
+                    }
+                ),
+                arrowEdge: .bottom
+            ) {
+                PinboardEditorPopoverView(
+                    title: "编辑固定分组",
+                    confirmLabel: "保存",
+                    initialName: board.name,
+                    initialColorHex: board.colorHex,
+                    colorPresets: pinboardColorPresets,
+                    onCancel: { appState.editingPinboard = nil },
+                    onSubmit: { name, colorHex in
+                        appState.editingPinboard = nil
+                        appState.updatePinboard(board, name: name, colorHex: colorHex)
+                    }
+                )
+            }
+    }
+
+    private func pinboardLayoutMinX(for boardID: Int64) -> CGFloat {
+        var x: CGFloat = 0
+        for board in appState.pinboards {
+            if board.id == boardID { return x }
+            x += (pinboardWidths[board.id] ?? 0) + pinboardSpacing
+        }
+        return x
+    }
+
+    private var totalPinboardsWidth: CGFloat {
+        let widthsSum = appState.pinboards.reduce(CGFloat(0)) { $0 + (pinboardWidths[$1.id] ?? 0) }
+        let gaps = CGFloat(max(0, appState.pinboards.count - 1)) * pinboardSpacing
+        return widthsSum + gaps
+    }
+
+    private func clampedDesiredMinX(for boardID: Int64) -> CGFloat {
+        let draggedWidth = pinboardWidths[boardID] ?? 0
+        let raw = dragInitialMinX + dragTranslationX
+        let maxX = max(0, totalPinboardsWidth - draggedWidth)
+        return min(max(-10, raw), maxX + 10)
+    }
+
+    private func currentDragOffsetX(for boardID: Int64) -> CGFloat {
+        guard draggingPinboardID == boardID else { return 0 }
+        return clampedDesiredMinX(for: boardID) - pinboardLayoutMinX(for: boardID)
+    }
+
+    private func handlePinboardDragChanged(board: Pinboard, value: DragGesture.Value) {
+        guard appState.pinboards.count > 1,
+              appState.editingPinboard == nil,
+              !appState.isCreatingPinboard,
+              appState.deletingPinboard == nil else {
+            return
+        }
+        guard let draggedWidth = pinboardWidths[board.id], draggedWidth > 0 else { return }
+
+        if draggingPinboardID != board.id {
+            onBlurSearch()
+            dragInitialMinX = pinboardLayoutMinX(for: board.id)
+            dragStartOrder = appState.pinboards.map(\.id)
+            withAnimation(.easeOut(duration: 0.12)) {
+                draggingPinboardID = board.id
+            }
+        }
+
+        dragTranslationX = value.translation.width
+        let desiredMinX = clampedDesiredMinX(for: board.id)
+        let desiredMaxX = desiredMinX + draggedWidth
+
+        // 右移：前沿越过右侧相邻标签中线时交换，天然带 6pt 间距滞回防抖
+        while let currentIdx = appState.pinboards.firstIndex(where: { $0.id == board.id }),
+              currentIdx + 1 < appState.pinboards.count {
+            let nextBoard = appState.pinboards[currentIdx + 1]
+            let nextWidth = pinboardWidths[nextBoard.id] ?? 0
+            guard nextWidth > 0 else { break }
+            let nextMidX = pinboardLayoutMinX(for: nextBoard.id) + nextWidth / 2
+            if desiredMaxX > nextMidX {
+                withAnimation(.interactiveSpring(response: 0.22, dampingFraction: 0.85)) {
+                    appState.movePinboard(from: currentIdx, to: currentIdx + 1)
+                }
+            } else {
+                break
+            }
+        }
+
+        // 左移：左沿越过左侧相邻标签中线时交换
+        while let currentIdx = appState.pinboards.firstIndex(where: { $0.id == board.id }),
+              currentIdx > 0 {
+            let prevBoard = appState.pinboards[currentIdx - 1]
+            let prevWidth = pinboardWidths[prevBoard.id] ?? 0
+            guard prevWidth > 0 else { break }
+            let prevMidX = pinboardLayoutMinX(for: prevBoard.id) + prevWidth / 2
+            if desiredMinX < prevMidX {
+                withAnimation(.interactiveSpring(response: 0.22, dampingFraction: 0.85)) {
+                    appState.movePinboard(from: currentIdx, to: currentIdx - 1)
+                }
+            } else {
+                break
+            }
+        }
+    }
+
+    private func handlePinboardDragEnded() {
+        guard draggingPinboardID != nil else { return }
+        let changed = appState.pinboards.map(\.id) != dragStartOrder
+        withAnimation(.interactiveSpring(response: 0.22, dampingFraction: 0.85)) {
+            draggingPinboardID = nil
+            dragInitialMinX = 0
+            dragTranslationX = 0
+        }
+        dragStartOrder = []
+        if changed {
+            appState.persistPinboardOrder()
+        }
     }
 
     // MARK: - Horizontal Cards Strip
@@ -547,12 +746,14 @@ private struct RenameClipOverlay: View {
     }
 }
 
-private struct NewPinboardPopoverView: View {
+private struct PinboardEditorPopoverView: View {
+    let title: String
+    let confirmLabel: String
     let colorPresets: [String]
     let onCancel: () -> Void
-    let onCreate: (String, String) -> Void
+    let onSubmit: (String, String) -> Void
 
-    @State private var name: String = ""
+    @State private var name: String
     @State private var selectedColor: String
     @State private var showCustomPicker: Bool = false
     @State private var hue: Double = 0.58
@@ -561,14 +762,27 @@ private struct NewPinboardPopoverView: View {
     @State private var hexInput: String
     @FocusState private var fieldFocused: Bool
 
-    init(colorPresets: [String], onCancel: @escaping () -> Void, onCreate: @escaping (String, String) -> Void) {
+    init(
+        title: String,
+        confirmLabel: String,
+        initialName: String = "",
+        initialColorHex: String? = nil,
+        colorPresets: [String],
+        onCancel: @escaping () -> Void,
+        onSubmit: @escaping (String, String) -> Void
+    ) {
+        self.title = title
+        self.confirmLabel = confirmLabel
         self.colorPresets = colorPresets
         self.onCancel = onCancel
-        self.onCreate = onCreate
-        let initial = colorPresets.first ?? "#3B82F6"
-        _selectedColor = State(initialValue: initial)
-        _hexInput = State(initialValue: initial)
-        if let hsb = Self.hexToHSB(initial) {
+        self.onSubmit = onSubmit
+        let initialColor = (initialColorHex?.isEmpty == false ? initialColorHex! : nil)
+            ?? colorPresets.first
+            ?? "#3B82F6"
+        _name = State(initialValue: initialName)
+        _selectedColor = State(initialValue: initialColor)
+        _hexInput = State(initialValue: initialColor)
+        if let hsb = Self.hexToHSB(initialColor) {
             _hue = State(initialValue: hsb.h)
             _saturation = State(initialValue: hsb.s)
             _brightness = State(initialValue: hsb.b)
@@ -595,7 +809,7 @@ private struct NewPinboardPopoverView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text("新建固定分组")
+            Text(title)
                 .font(.system(size: 13, weight: .semibold))
             TextField("例如：常用代码、邮箱模板", text: $name)
                 .textFieldStyle(.roundedBorder)
@@ -603,7 +817,7 @@ private struct NewPinboardPopoverView: View {
                 .focused($fieldFocused)
                 .onSubmit {
                     guard !trimmedName.isEmpty else { return }
-                    onCreate(trimmedName, selectedColor)
+                    onSubmit(trimmedName, selectedColor)
                 }
 
             HStack(spacing: 8) {
@@ -669,9 +883,9 @@ private struct NewPinboardPopoverView: View {
                 Button("取消") {
                     onCancel()
                 }
-                Button("创建") {
+                Button(confirmLabel) {
                     guard !trimmedName.isEmpty else { return }
-                    onCreate(trimmedName, selectedColor)
+                    onSubmit(trimmedName, selectedColor)
                 }
                 .buttonStyle(.borderedProminent)
                 .disabled(trimmedName.isEmpty)
@@ -787,7 +1001,7 @@ private struct NewPinboardPopoverView: View {
                     }
                     .onSubmit {
                         guard !trimmedName.isEmpty else { return }
-                        onCreate(trimmedName, selectedColor)
+                        onSubmit(trimmedName, selectedColor)
                     }
             }
             .frame(width: 224)
@@ -935,5 +1149,13 @@ private struct ConfirmDeletePinboardOverlay: View {
             )
             .shadow(color: .black.opacity(0.32), radius: 20, y: 6)
         }
+    }
+}
+
+private struct PinboardWidthPreferenceKey: PreferenceKey {
+    static let defaultValue: [Int64: CGFloat] = [:]
+
+    static func reduce(value: inout [Int64: CGFloat], nextValue: () -> [Int64: CGFloat]) {
+        value.merge(nextValue(), uniquingKeysWith: { _, new in new })
     }
 }

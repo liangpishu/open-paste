@@ -713,6 +713,85 @@ func testOpenGraphParserAndDatabaseDescriptionAndImageLifecycle() throws {
     try assertTrue(deletedBlobs.contains(img2))
 }
 
+func testUpdatePinboardPreservesOrderAndPinnedClips() throws {
+    let (tempDir, _, db) = try makeSandbox()
+    defer { try? FileManager.default.removeItem(at: tempDir) }
+
+    let first = try db.createPinboard(name: "工作链接", colorHex: "#3B82F6")
+    let second = try db.createPinboard(name: "旧名称", colorHex: "#10B981")
+
+    let (clip, _) = try db.insertClip(
+        ClipDraft(
+            kind: .text,
+            contentHash: ContentClassifier.sha256Hex("clip-in-renamed-board"),
+            previewText: "已收藏的测试账号",
+            searchableText: "已收藏的测试账号",
+            plainTextInline: "已收藏的测试账号"
+        ),
+        maxHistoryCount: 100
+    )
+    try db.assignPinboard(clipID: clip.id, pinboardID: second.id)
+
+    let updated = try db.updatePinboard(id: second.id, name: "常用测试账号", colorHex: "#A855F7")
+    try assertTrue(updated != nil, "Updating existing pinboard must return updated model")
+    try assertEqual(updated?.id, second.id)
+    try assertEqual(updated?.name, "常用测试账号")
+    try assertEqual(updated?.colorHex, "#A855F7")
+    try assertEqual(updated?.sortOrder, second.sortOrder)
+
+    // Verify order and persistence in database
+    let boards = try db.fetchPinboards()
+    try assertEqual(boards.map(\.id), [first.id, second.id])
+    try assertEqual(boards[1].name, "常用测试账号")
+    try assertEqual(boards[1].colorHex, "#A855F7")
+
+    // Verify clips pinned to this board remain intact
+    let pinnedClips = try db.fetchClips(pinboardID: second.id)
+    try assertEqual(pinnedClips.count, 1)
+    try assertEqual(pinnedClips.first?.id, clip.id)
+
+    // Updating a missing pinboard returns nil cleanly
+    let missing = try db.updatePinboard(id: 999_999, name: "不存在", colorHex: "#FFFFFF")
+    try assertEqual(missing, nil)
+}
+
+func testReorderPinboardsPersistsOrderAndNextSortOrder() throws {
+    let (tempDir, _, db) = try makeSandbox()
+    defer { try? FileManager.default.removeItem(at: tempDir) }
+
+    let a = try db.createPinboard(name: "A组", colorHex: "#3B82F6")
+    let b = try db.createPinboard(name: "B组", colorHex: "#10B981")
+    let c = try db.createPinboard(name: "C组", colorHex: "#F59E0B")
+
+    let (clip, _) = try db.insertClip(
+        ClipDraft(
+            kind: .text,
+            contentHash: ContentClassifier.sha256Hex("clip-in-reordered-board"),
+            previewText: "排序后仍在 C 组",
+            searchableText: "排序后仍在 C 组",
+            plainTextInline: "排序后仍在 C 组"
+        ),
+        maxHistoryCount: 100
+    )
+    try db.assignPinboard(clipID: clip.id, pinboardID: c.id)
+
+    try db.reorderPinboards(orderedIDs: [c.id, a.id, b.id])
+    let reordered = try db.fetchPinboards()
+    try assertEqual(reordered.map(\.id), [c.id, a.id, b.id])
+    try assertEqual(reordered.map(\.sortOrder), [1, 2, 3])
+
+    // Newly created pinboard appends cleanly after reordered boards
+    let d = try db.createPinboard(name: "D组", colorHex: "#8B5CF6")
+    let afterInsert = try db.fetchPinboards()
+    try assertEqual(afterInsert.map(\.id), [c.id, a.id, b.id, d.id])
+    try assertEqual(d.sortOrder, 4)
+
+    // Pinned clips stay intact
+    let cClips = try db.fetchClips(pinboardID: c.id)
+    try assertEqual(cClips.count, 1)
+    try assertEqual(cClips.first?.id, clip.id)
+}
+
 let suite: [(String, () throws -> Void)] = [
     ("Content classification", testContentClassification),
     ("SQLite insert, FTS5 + CJK search, dedup, delete", testDatabaseInsertSearchDeduplicateAndDelete),
@@ -728,7 +807,9 @@ let suite: [(String, () throws -> Void)] = [
     ("Deleting pinboard refreshes clip updated_at for retention grace", testDeletePinboardRefreshesUpdatedAtForGraceWindow),
     ("Link metadata skips private LAN, credentials, and sensitive token URLs", testLinkMetadataPrivateAndSensitiveURLFiltering),
     ("SoundEffects WAV synthesis, NSSound decode, and settings persistence", testSoundEffectsSynthesisAndSettingsPersistence),
-    ("OpenGraph HTML parser and v4 link description/image DB lifecycle", testOpenGraphParserAndDatabaseDescriptionAndImageLifecycle)
+    ("OpenGraph HTML parser and v4 link description/image DB lifecycle", testOpenGraphParserAndDatabaseDescriptionAndImageLifecycle),
+    ("Updating pinboard name/color preserves sort order and pinned clips", testUpdatePinboardPreservesOrderAndPinnedClips),
+    ("Reordering pinboards persists sort_order and keeps clips intact", testReorderPinboardsPersistsOrderAndNextSortOrder)
 ]
 
 var passed = 0

@@ -34,6 +34,7 @@ final class AppState: ObservableObject {
     @Published var renamingItem: ClipItem?
     @Published var deletingPinboard: PendingPinboardDeletion?
     @Published var isCreatingPinboard: Bool = false
+    @Published var editingPinboard: Pinboard?
     @Published var toastMessage: String?
     @Published var scrollToFirstToken: Int = 0
     @Published var scrollResetToken: Int = 0
@@ -249,6 +250,7 @@ final class AppState: ObservableObject {
         if renamingItem != nil { renamingItem = nil }
         if deletingPinboard != nil { deletingPinboard = nil }
         if isCreatingPinboard { isCreatingPinboard = false }
+        if editingPinboard != nil { editingPinboard = nil }
 
         let needsResetReload = !searchQuery.isEmpty
             || !appliedSearchQuery.isEmpty
@@ -662,7 +664,41 @@ final class AppState: ObservableObject {
         }
     }
 
+    func updatePinboard(_ pinboard: Pinboard, name: String, colorHex: String) {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        if let updated = try? database.updatePinboard(id: pinboard.id, name: trimmed, colorHex: colorHex) {
+            pinboardTask?.cancel()
+            pinboardGeneration &+= 1
+            if let idx = pinboards.firstIndex(where: { $0.id == updated.id }) {
+                pinboards[idx] = updated
+            }
+            showToast("已更新分组「\(updated.name)」")
+        }
+    }
+
+    func movePinboard(from sourceIndex: Int, to destinationIndex: Int) {
+        guard pinboards.indices.contains(sourceIndex),
+              pinboards.indices.contains(destinationIndex),
+              sourceIndex != destinationIndex else { return }
+        let board = pinboards.remove(at: sourceIndex)
+        pinboards.insert(board, at: destinationIndex)
+        for idx in pinboards.indices {
+            pinboards[idx].sortOrder = idx + 1
+        }
+    }
+
+    func persistPinboardOrder() {
+        let orderedIDs = pinboards.map(\.id)
+        guard !orderedIDs.isEmpty else { return }
+        pinboardTask?.cancel()
+        pinboardGeneration &+= 1
+        try? database.reorderPinboards(orderedIDs: orderedIDs)
+    }
+
     func requestDeletePinboard(_ pinboard: Pinboard) {
+        editingPinboard = nil
+        isCreatingPinboard = false
         let count = (try? database.countClips(pinboardID: pinboard.id)) ?? 0
         deletingPinboard = PendingPinboardDeletion(board: pinboard, clipCount: count)
     }

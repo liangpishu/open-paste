@@ -710,6 +710,30 @@ public final class DatabaseManager: @unchecked Sendable {
         }
     }
 
+    public func updatePinboard(id: Int64, name: String, colorHex: String) throws -> Pinboard? {
+        try dbPool.write { db in
+            try db.execute(
+                sql: "UPDATE pinboards SET name = ?, color_hex = ? WHERE id = ?",
+                arguments: [name, colorHex, id]
+            )
+            return try PinboardRecord
+                .fetchOne(db, sql: "SELECT * FROM pinboards WHERE id = ?", arguments: [id])?
+                .toModel()
+        }
+    }
+
+    public func reorderPinboards(orderedIDs: [Int64]) throws {
+        guard !orderedIDs.isEmpty else { return }
+        try dbPool.write { db in
+            for (index, id) in orderedIDs.enumerated() {
+                try db.execute(
+                    sql: "UPDATE pinboards SET sort_order = ? WHERE id = ?",
+                    arguments: [index + 1, id]
+                )
+            }
+        }
+    }
+
     public func deletePinboard(id: Int64) throws {
         try dbPool.write { db in
             // Refresh updated_at of clips in this pinboard so they return to normal history with a fresh retention window

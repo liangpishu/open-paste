@@ -4,6 +4,21 @@
 
 ---
 
+## 2026-12-22
+
+### Feat — v1.2.6：收藏分组支持右键编辑（重命名/改色）与横向拖拽排序
+
+- `Sources/OpenPasteCore/DatabaseManager.swift`、`Sources/OpenPaste/AppState.swift`：
+  - 新增 `updatePinboard(id:name:colorHex:)` 与 `reorderPinboards(orderedIDs:)`，支持原地更新收藏分组的名称、色值以及基于 `sort_order` 的自定义排序持久化，保持组内已收藏卡片不受影响。
+- `Sources/OpenPaste/DrawerView.swift`、`Sources/OpenPaste/DrawerPanel.swift`：
+  - 将新建分组气泡重构为可复用的 `PinboardEditorPopoverView`（支持预填原名称、预设色点、内联 HSB 自定义取色盘及 `#HEX` 色值），并在收藏分组标签右键菜单中新增「编辑分组…」；
+  - 为自建收藏分组标签增加横向按住拖拽排序：拖过相邻分组中线时以弹簧动画实时让位（带 6pt 间距滞回防抖、不等宽标签无跳动），松手后一次性落库，且与单击切换、右键菜单零冲突；
+  - 扩展 `DrawerPanel` 的弹窗/输入法隔离逻辑，编辑分组期间输入空格、中文拼音或按 `Esc` 不会误触发预览或关闭整个抽屉。
+- `Sources/OpenPasteSelfTest/main.swift`：
+  - 新增 `updatePinboard` 与 `reorderPinboards` 持久化、排序递进及组内条目完整性回归测试。
+
+---
+
 ## 2026-12-16
 
 ### Fix — v1.2.5：修复打开抽屉直接打字搜索时第一个字符被自动全选覆盖丢失的问题

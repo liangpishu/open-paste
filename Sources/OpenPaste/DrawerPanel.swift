@@ -285,6 +285,7 @@ final class DrawerWindowController {
         if appState?.renamingItem != nil { appState?.renamingItem = nil }
         if appState?.deletingPinboard != nil { appState?.deletingPinboard = nil }
         if appState?.isCreatingPinboard == true { appState?.isCreatingPinboard = false }
+        if appState?.editingPinboard != nil { appState?.editingPinboard = nil }
 
         animationGeneration &+= 1
         let gen = animationGeneration
@@ -428,7 +429,8 @@ final class DrawerWindowController {
         guard appState.previewingItem == nil,
               appState.renamingItem == nil,
               appState.deletingPinboard == nil,
-              !appState.isCreatingPinboard else { return event }
+              !appState.isCreatingPinboard,
+              appState.editingPinboard == nil else { return event }
 
         // Only redirect when pointer is inside the cards strip (below the 50pt top toolbar)
         if event.locationInWindow.y > panel.frame.height - 50 {
@@ -657,11 +659,12 @@ final class DrawerWindowController {
             return event
         }
 
-        // 2. While the "New Pinboard" popover is open (whether events arrive via panel or child NSPopoverWindow):
+        // 2. While the Pinboard create/edit popover is open (whether events arrive via panel or child NSPopoverWindow):
         //    Esc closes only the popover, Cmd+A/C/X/V/Z edits text, and all other keys go untouched to the TextField!
-        if appState.isCreatingPinboard {
+        if appState.isCreatingPinboard || appState.editingPinboard != nil {
             if keyCode == kVK_Escape {
                 appState.isCreatingPinboard = false
+                appState.editingPinboard = nil
                 return nil
             }
             if let activeTextView,
